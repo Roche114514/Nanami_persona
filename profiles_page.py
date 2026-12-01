@@ -238,7 +238,7 @@ def build_groups(
         from . import asr_downloads
         v = values or {}
         model_id = str(v.get("model_id") or "faster-whisper-small").strip()
-        channel = str(v.get("channel") or "mirror").strip()
+        channel = str(v.get("channel") or "modelscope").strip()
         return asr_downloads.start_download(model_id, channel=channel)
 
     def _action_cancel_asr_download(values) -> dict[str, Any]:
@@ -813,7 +813,17 @@ def build_actions(registry: PointerRegistry, refresh_fn, on_changed=None) -> lis
     def _action_env_status(values) -> dict[str, Any]:
         from . import env_check
 
-        return env_check.report()
+        v = values or {}
+        model_id = str(v.get("model_id") or "faster-whisper-small").strip()
+        return env_check.report(model_id=model_id)
+
+    def _action_setup_persona_env(values) -> dict[str, Any]:
+        from . import env_check
+
+        v = values or {}
+        model_id = str(v.get("model_id") or "faster-whisper-small").strip()
+        channel = str(v.get("channel") or "modelscope").strip()
+        return env_check.start_setup(model_id=model_id, channel=channel)
 
     def _action_install_ffmpeg(values) -> dict[str, Any]:
         from . import ffmpeg_setup
@@ -862,7 +872,7 @@ def build_actions(registry: PointerRegistry, refresh_fn, on_changed=None) -> lis
         from . import asr_downloads
         v = values or {}
         model_id = str(v.get("model_id") or "faster-whisper-small").strip()
-        channel = str(v.get("channel") or "mirror").strip()
+        channel = str(v.get("channel") or "modelscope").strip()
         return asr_downloads.start_download(model_id, channel=channel)
 
     def _action_cancel_asr_download(values) -> dict[str, Any]:
@@ -932,10 +942,18 @@ def build_actions(registry: PointerRegistry, refresh_fn, on_changed=None) -> lis
         FrontendConfigAction(
             id="env_status",
             label="刷新环境自检",
-            description="检查 ffmpeg / 本地 ASR / Node 的可就绪状态，缺件会给出修复入口",
+            description="检查 ffmpeg / 本地 ASR / GSV / Node 的可就绪状态，缺件会给出修复入口",
             variant="ghost",
             order=5.0,
             run=_action_env_status,
+        ),
+        FrontendConfigAction(
+            id="setup_persona_env",
+            label="🚀 一键配置 ASR 与建模环境",
+            description="统一通过 ModelScope 魔搭国内高速通道自动补齐 FFmpeg、Faster-Whisper 运行环境与语音模型",
+            variant="primary",
+            order=5.05,
+            run=_action_setup_persona_env,
         ),
         FrontendConfigAction(
             id="install_asr_runtime",
@@ -996,7 +1014,7 @@ def build_actions(registry: PointerRegistry, refresh_fn, on_changed=None) -> lis
         FrontendConfigAction(
             id="download_asr_model",
             label="📥 下载流水线 ASR 模型",
-            description="通过国内镜像或官方通道下载 Faster-Whisper 本地语音识别模型至 data/models/",
+            description="默认通过 ModelScope 魔搭国内高速通道下载 Faster-Whisper 本地语音识别模型至 data/models/",
             variant="primary",
             order=19.3,
             run=_action_download_asr_model,

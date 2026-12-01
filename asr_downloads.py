@@ -27,22 +27,35 @@ PARTIAL_SUFFIX = ".nanami-partial"
 MIN_MODEL_BIN_BYTES = 10 * 1024 * 1024  # model.bin 至少 10MB，防止错误页面冒充
 
 CHANNELS: dict[str, dict[str, str]] = {
+    "modelscope": {
+        "id": "modelscope",
+        "label": "魔搭社区 ModelScope（国内高速 · 推荐）",
+        "base_url": "https://modelscope.cn/models",
+        "ref": "master",
+    },
     "mirror": {
         "id": "mirror",
-        "label": "国内加速镜像 (hf-mirror.com · 推荐)",
+        "label": "HF-Mirror 镜像 (hf-mirror.com)",
         "base_url": "https://hf-mirror.com",
+        "ref": "main",
     },
     "official": {
         "id": "official",
         "label": "HuggingFace 官方 (huggingface.co)",
         "base_url": "https://huggingface.co",
+        "ref": "main",
     },
 }
+
+DEFAULT_CHANNEL = "modelscope"
+_MS_AGGREGATE_REPO = "XXXXRT/faster-whisper"
 
 MODEL_CATALOG: tuple[dict[str, Any], ...] = (
     {
         "id": "faster-whisper-small",
         "repo": "Systran/faster-whisper-small",
+        "ms_repo": "Systran/faster-whisper-small",
+        "ms_subdir": "faster-whisper-small",
         "label": "Faster-Whisper Small（推荐 · 约 480 MB）",
         "desc": "轻量快速，日语动漫切片与中文语音识别均够用，首次使用首选。",
         "approx_mb": 484,
@@ -52,6 +65,8 @@ MODEL_CATALOG: tuple[dict[str, Any], ...] = (
     {
         "id": "faster-whisper-medium",
         "repo": "Systran/faster-whisper-medium",
+        "ms_repo": "Systran/faster-whisper-medium",
+        "ms_subdir": "faster-whisper-medium",
         "label": "Faster-Whisper Medium（高精度 · 约 1.5 GB）",
         "desc": "显著提升日文连读、低声台词与嘈杂 BGM 场景的识别准确率。",
         "approx_mb": 1530,
@@ -60,7 +75,9 @@ MODEL_CATALOG: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "faster-whisper-large-v3-turbo",
-        "repo": "Systran/faster-whisper-large-v3-turbo",
+        "repo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        "ms_repo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        "ms_subdir": "faster-whisper-large-v3-turbo",
         "label": "Faster-Whisper Large-v3-Turbo（旗舰极速 · 约 1.6 GB）",
         "desc": "兼顾 large-v3 精度与 8 倍推理速度，适合有独显（4GB+ VRAM）的环境。",
         "approx_mb": 1620,
@@ -70,6 +87,8 @@ MODEL_CATALOG: tuple[dict[str, Any], ...] = (
     {
         "id": "faster-whisper-large-v3",
         "repo": "Systran/faster-whisper-large-v3",
+        "ms_repo": "Systran/faster-whisper-large-v3",
+        "ms_subdir": "faster-whisper-large-v3",
         "label": "Faster-Whisper Large-v3（顶配高精度 · 约 3.0 GB）",
         "desc": "最高多语种识别上限，适合 8GB+ 显存追求极限台词还原。",
         "approx_mb": 3090,
@@ -131,89 +150,122 @@ def _is_model_dir_ready(model_dir: Path) -> tuple[bool, int]:
     return size >= MIN_MODEL_BIN_BYTES, size
 
 
+def _candidate_urls(spec: dict[str, Any], fname: str, channel: str) -> list[str]:
+    """按选定通道生成主/备下载 URL 列表（统一优先 ModelScope 魔搭国内通道）。"""
+    repo = spec["repo"]
+    ms_repo = spec.get("ms_repo") or repo
+    ms_subdir = spec.get("ms_subdir") or spec["id"]
+    ms_primary = f"https://modelscope.cn/models/{ms_repo}/resolve/master/{fname}"
+    ms_aggregate = f"https://modelscope.cn/models/{_MS_AGGREGATE_REPO}/resolve/master/{ms_subdir}/{fname}"
+    mirror_url = f"https://hf-mirror.com/{repo}/resolve/main/{fname}"
+    official_url = f"https://huggingface.co/{repo}/resolve/main/{fname}"
+
+    if channel == "official":
+        ordered = [official_url, ms_primary, ms_aggregate, mirror_url]
+    elif channel == "mirror":
+        ordered = [mirror_url, ms_primary, ms_aggregate, official_url]
+    else:
+        ordered = [ms_primary, ms_aggregate, mirror_url, official_url]
+    return list(dict.fromkeys(ordered))
+
+
 def _download_single_file(
-    url: str,
+    urls: str | list[str],
     dest: Path,
     task: DownloadTask,
     *,
     timeout: float = 60.0,
     required: bool = True,
 ) -> bool:
+    candidates = [urls] if isinstance(urls, str) else list(urls)
     partial_marker = dest.with_name(dest.name + PARTIAL_SUFFIX)
     tmp_path = dest.with_name(dest.name + ".tmp")
     dest.parent.mkdir(parents=True, exist_ok=True)
     partial_marker.write_text("downloading", encoding="utf-8")
 
-    try:
-        # 统一的网络层：308 跟随、UA、超时都在 http_client 里
-        with http_client.open_url(url, timeout=timeout) as resp:
-            status = getattr(resp, "status", 200)
-            if status >= 400:
-                if not required and status == 404:
-                    partial_marker.unlink(missing_ok=True)
-                    return False
-                raise RuntimeError(f"HTTP {status}: {url}")
-            content_len = int(resp.headers.get("Content-Length") or 0)
-            with _LOCK:
-                task.current_file = dest.name
-                base_done = task.done_bytes
-                if dest.name == "model.bin" and content_len > 0:
-                    task.total_bytes = max(task.total_bytes, base_done + content_len)
-                elif task.total_bytes == 0 and content_len > 0:
-                    task.total_bytes = content_len
+    with _LOCK:
+        base_done = task.done_bytes
+        task.current_file = dest.name
 
-            t_last = time.monotonic()
-            bytes_since = 0
-            written = 0
-            with tmp_path.open("wb") as fh:
-                while True:
-                    if task.cancel_event.is_set():
-                        raise _DownloadCancelled("用户取消了下载")
-                    chunk = resp.read(256 * 1024)
-                    if not chunk:
-                        break
-                    if task.cancel_event.is_set():
-                        raise _DownloadCancelled("用户取消了下载")
-                    fh.write(chunk)
-                    clen = len(chunk)
-                    written += clen
-                    bytes_since += clen
-                    now = time.monotonic()
-                    dt = now - t_last
-                    with _LOCK:
-                        task.done_bytes = base_done + written
-                        if dt >= 0.35:
-                            task.rate_bps = bytes_since / dt
-                            t_last = now
-                            bytes_since = 0
-                        if task.total_bytes > 0:
-                            task.percent = min(99.5, round(task.done_bytes * 100.0 / task.total_bytes, 1))
-                        task.message = (
-                            f"正在下载 {dest.name} · {_human_bytes(task.done_bytes)}"
-                            + (f" / {_human_bytes(task.total_bytes)}" if task.total_bytes > 0 else "")
-                            + (f" ({_human_bytes(task.rate_bps)}/s)" if task.rate_bps > 0 else "")
-                        )
-        os.replace(tmp_path, dest)
+    last_exc: Exception | None = None
+    all_404 = True
+    for url in candidates:
+        try:
+            with http_client.open_url(url, timeout=timeout) as resp:
+                status = getattr(resp, "status", 200)
+                if status >= 400:
+                    if status != 404:
+                        all_404 = False
+                    raise RuntimeError(f"HTTP {status}: {url}")
+                all_404 = False
+                content_len = int(resp.headers.get("Content-Length") or 0)
+                with _LOCK:
+                    task.done_bytes = base_done
+                    if dest.name == "model.bin" and content_len > 0:
+                        task.total_bytes = max(task.total_bytes, base_done + content_len)
+                    elif task.total_bytes == 0 and content_len > 0:
+                        task.total_bytes = content_len
+
+                t_last = time.monotonic()
+                bytes_since = 0
+                written = 0
+                with tmp_path.open("wb") as fh:
+                    while True:
+                        if task.cancel_event.is_set():
+                            raise _DownloadCancelled("用户取消了下载")
+                        chunk = resp.read(256 * 1024)
+                        if not chunk:
+                            break
+                        if task.cancel_event.is_set():
+                            raise _DownloadCancelled("用户取消了下载")
+                        fh.write(chunk)
+                        clen = len(chunk)
+                        written += clen
+                        bytes_since += clen
+                        now = time.monotonic()
+                        dt = now - t_last
+                        with _LOCK:
+                            task.done_bytes = base_done + written
+                            if dt >= 0.35:
+                                task.rate_bps = bytes_since / dt
+                                t_last = now
+                                bytes_since = 0
+                            if task.total_bytes > 0:
+                                task.percent = min(99.5, round(task.done_bytes * 100.0 / task.total_bytes, 1))
+                            task.message = (
+                                f"正在下载 {dest.name} · {_human_bytes(task.done_bytes)}"
+                                + (f" / {_human_bytes(task.total_bytes)}" if task.total_bytes > 0 else "")
+                                + (f" ({_human_bytes(task.rate_bps)}/s)" if task.rate_bps > 0 else "")
+                            )
+            os.replace(tmp_path, dest)
+            partial_marker.unlink(missing_ok=True)
+            return True
+        except _DownloadCancelled:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        except urllib.error.HTTPError as exc:
+            tmp_path.unlink(missing_ok=True)
+            if exc.code != 404:
+                all_404 = False
+            last_exc = RuntimeError(f"下载 {dest.name} 失败 (HTTP {exc.code})")
+        except Exception as exc:  # noqa: BLE001
+            tmp_path.unlink(missing_ok=True)
+            all_404 = False
+            last_exc = exc
+
+    if not required and all_404:
         partial_marker.unlink(missing_ok=True)
-        return True
-    except urllib.error.HTTPError as exc:
-        tmp_path.unlink(missing_ok=True)
-        if not required and exc.code == 404:
-            partial_marker.unlink(missing_ok=True)
-            return False
-        raise RuntimeError(f"下载 {dest.name} 失败 (HTTP {exc.code})") from exc
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        if not required:
-            partial_marker.unlink(missing_ok=True)
-            return False
-        raise
+        return False
+    if not required:
+        partial_marker.unlink(missing_ok=True)
+        return False
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError(f"下载 {dest.name} 失败：没有可用镜像")
 
 
 def _worker_download(model_id: str, channel: str, target_dir: Path, task: DownloadTask) -> None:
     spec = CATALOG_BY_ID[model_id]
-    base_url = CHANNELS[channel]["base_url"].rstrip("/")
-    repo = spec["repo"]
     try:
         # 清理旧的半截失败文件
         for leftover in target_dir.glob(f"*{PARTIAL_SUFFIX}"):
@@ -222,11 +274,11 @@ def _worker_download(model_id: str, channel: str, target_dir: Path, task: Downlo
             leftover.unlink(missing_ok=True)
 
         for fname in spec["required_files"]:
-            url = f"{base_url}/{repo}/resolve/main/{fname}"
-            _download_single_file(url, target_dir / fname, task, required=True)
+            urls = _candidate_urls(spec, fname, channel)
+            _download_single_file(urls, target_dir / fname, task, required=True)
         for fname in spec.get("optional_files") or ():
-            url = f"{base_url}/{repo}/resolve/main/{fname}"
-            _download_single_file(url, target_dir / fname, task, required=False)
+            urls = _candidate_urls(spec, fname, channel)
+            _download_single_file(urls, target_dir / fname, task, required=False)
 
         ready, bin_size = _is_model_dir_ready(target_dir)
         if not ready:
@@ -259,14 +311,14 @@ def _worker_download(model_id: str, channel: str, target_dir: Path, task: Downlo
             task.message = f"下载失败：{task.error}"
 
 
-def start_download(model_id: str, channel: str = "mirror") -> dict[str, Any]:
+def start_download(model_id: str, channel: str = DEFAULT_CHANNEL) -> dict[str, Any]:
     """启动后台 ASR 模型下载线程；若同模型已在下载中则直接复用该任务。"""
     mid = str(model_id or "faster-whisper-small").strip()
     if mid not in CATALOG_BY_ID:
         raise ValueError(f"未知模型：{mid}")
-    ch = str(channel or "mirror").strip().lower()
+    ch = str(channel or DEFAULT_CHANNEL).strip().lower()
     if ch not in CHANNELS:
-        ch = "mirror"
+        ch = DEFAULT_CHANNEL
 
     target_dir = _models_root() / mid
     ready, bin_size = _is_model_dir_ready(target_dir)
@@ -514,14 +566,18 @@ def probe_models() -> dict[str, Any]:
     return {
         "models_root": str(root),
         "any_running": any_running,
+        "default_channel": DEFAULT_CHANNEL,
         "channels": [{"id": v["id"], "label": v["label"]} for v in CHANNELS.values()],
         "models": items,
         "local_models": local_models,
         "env": {
             "whisper_ready": bool(env_info.get("whisper_model_dir")) or any(it["ready"] for it in items),
+            "whisper_pkg_ok": bool(env_info.get("whisper_pkg_ok")),
+            "whisper_mode": str(env_info.get("whisper_mode") or ""),
             "whisper_dir": str(env_info.get("whisper_model_dir") or ""),
             "funasr_ready": bool(env_info.get("funasr_models")),
             "vosk_ready": bool(env_info.get("vosk_model_path")),
+            "gsv_root": str(env_info.get("gsv_root") or ""),
             "python_ready": bool(env_info.get("gpt_python") or env_info.get("current_python")),
         },
     }

@@ -105,6 +105,10 @@ def pip_install(progress: Callable[[str, float], None] | None = None, *, timeout
     if progress is not None:
         progress(f"正在解析依赖（源 {index}）…", 0.05)
 
+    popen_kw: dict[str, Any] = {}
+    if os.name == "nt":
+        popen_kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -114,6 +118,7 @@ def pip_install(progress: Callable[[str, float], None] | None = None, *, timeout
         errors="replace",
         env=_pip_env(),
         cwd=str(libs.parent),
+        **popen_kw,
     )
     started = time.time()
     tail: list[str] = []

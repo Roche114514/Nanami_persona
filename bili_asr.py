@@ -734,6 +734,8 @@ def _load_api_yaml() -> dict[str, Any]:
 
 
 _WHISPER_PKG_CACHE: dict[str, bool] = {}
+_PY_PROBE_CACHE: dict[str, tuple[bool, bool, str]] = {}
+_MIN_WHISPER_BIN_BYTES = 10 * 1024 * 1024
 
 
 def _bundle_roots() -> list[Path]:
@@ -758,24 +760,81 @@ def _bundle_roots() -> list[Path]:
     return out
 
 
-def _has_faster_whisper(python_exe: str) -> bool:
-    """解释器里到底有没有 faster_whisper（整合包自带 1.1.1；自建环境可能缺）。"""
+def _probe_python(python_exe: str) -> tuple[bool, bool, str]:
+    """单次子进程探测外部 Python 是否能正常启动及是否带 faster_whisper。
+
+    返回 (python_ok, has_faster_whisper, error_summary)。
+    """
     if not python_exe:
-        return False
-    cached = _WHISPER_PKG_CACHE.get(python_exe)
+        return False, False, ""
+    cached = _PY_PROBE_CACHE.get(python_exe)
     if cached is not None:
         return cached
-    ok = False
+    py_ok = False
+    has_fw = False
+    err = ""
     try:
         done = subprocess.run(
-            [python_exe, "-c", "import faster_whisper; print('ok')"],
-            capture_output=True, text=True, timeout=180, **_no_window(),
+            [
+                python_exe,
+                "-c",
+                "import importlib.util; print('PY_OK'); print('FW_OK' if importlib.util.find_spec('faster_whisper') else 'FW_NO')",
+            ],
+            capture_output=True, text=True, timeout=60, **_no_window(),
         )
-        ok = "ok" in (done.stdout or "")
-    except Exception:  # noqa: BLE001
-        ok = False
-    _WHISPER_PKG_CACHE[python_exe] = ok
-    return ok
+        stdout = done.stdout or ""
+        if done.returncode == 0 and "PY_OK" in stdout:
+            py_ok = True
+            has_fw = "FW_OK" in stdout
+        else:
+            raw_err = (done.stderr or done.stdout or "").strip().splitlines()
+            err = (raw_err[-1] if raw_err else f"exit={done.returncode}")[:180]
+    except Exception as exc:  # noqa: BLE001
+        err = f"{type(exc).__name__}: {exc}"[:180]
+    res = (py_ok, has_fw, err)
+    _PY_PROBE_CACHE[python_exe] = res
+    _WHISPER_PKG_CACHE[python_exe] = has_fw
+    return res
+
+
+def _has_faster_whisper(python_exe: str) -> bool:
+    """解释器里到底有没有 faster_whisper（整合包自带 1.1.1；自建环境可能缺）。"""
+    _py_ok, has_fw, _err = _probe_python(python_exe)
+    return has_fw
+
+
+def _is_valid_whisper_dir(path: Path) -> bool:
+    """确认目录是有效的 CTranslate2 Faster-Whisper 模型目录。"""
+    if not path.is_dir():
+        return False
+    bin_path = path / "model.bin"
+    cfg_path = path / "config.json"
+    if not bin_path.is_file() or not cfg_path.is_file():
+        return False
+    try:
+        return bin_path.stat().st_size >= _MIN_WHISPER_BIN_BYTES
+    except OSError:
+        return False
+
+
+def _find_whisper_model_dir(search_dirs: list[Path]) -> str:
+    """在候选目录及其 snapshots 子目录中查找 Faster-Whisper 模型。"""
+    for mdir in search_dirs:
+        if not mdir.is_dir():
+            continue
+        try:
+            entries = sorted(mdir.iterdir())
+        except OSError:
+            continue
+        for sub in entries:
+            if not sub.is_dir() or "whisper" not in sub.name.lower():
+                continue
+            if _is_valid_whisper_dir(sub):
+                return str(sub)
+            for snap in sorted(sub.glob("snapshots/*")):
+                if _is_valid_whisper_dir(snap):
+                    return str(snap)
+    return ""
 
 
 def _resolve_asr_environment() -> dict[str, Any]:
@@ -794,12 +853,15 @@ def _resolve_asr_environment() -> dict[str, Any]:
         if root not in candidates_roots:
             candidates_roots.append(root)
 
-    # 查找内置已下载的 FunASR 模型目录
+    # 查找内置已下载的 FunASR 模型目录与可用的 GSV 根目录
     funasr_models: dict[str, str] = {}
     gpt_python = ""
+    gsv_root = ""
     for root in candidates_roots:
         if not root.is_dir():
             continue
+        if not gsv_root:
+            gsv_root = str(root)
         py_cand = root / "runtime" / ("python.exe" if os.name == "nt" else "python")
         if py_cand.is_file() and not gpt_python:
             gpt_python = str(py_cand)
@@ -825,9 +887,9 @@ def _resolve_asr_environment() -> dict[str, Any]:
         try:
             reg_data = json.loads(reg_path.read_text(encoding="utf-8"))
             if isinstance(reg_data, dict):
-                reg_whisper = [str(x) for x in (reg_data.get("whisper_dirs") or []) if x]
-                reg_funasr = [str(x) for x in (reg_data.get("funasr_dirs") or []) if x]
-                reg_vosk = [str(x) for x in (reg_data.get("vosk_dirs") or []) if x]
+                reg_whisper = [str(x).strip() for x in (reg_data.get("whisper_dirs") or []) if x]
+                reg_funasr = [str(x).strip() for x in (reg_data.get("funasr_dirs") or []) if x]
+                reg_vosk = [str(x).strip() for x in (reg_data.get("vosk_dirs") or []) if x]
         except Exception:
             pass
 
@@ -835,22 +897,19 @@ def _resolve_asr_environment() -> dict[str, Any]:
     whisper_model_dir = ""
     for w_cand in reg_whisper:
         wp = Path(w_cand)
-        if wp.is_dir() and (wp / "model.bin").is_file():
+        if _is_valid_whisper_dir(wp):
             whisper_model_dir = str(wp)
             break
     if not whisper_model_dir:
         whisper_search_dirs: list[Path] = [_project_root() / "data" / "models"]
         for root in candidates_roots:
-            whisper_search_dirs.append(root / "tools" / "asr" / "models")
-        for mdir in whisper_search_dirs:
-            if not mdir.is_dir():
-                continue
-            for sub in sorted(mdir.iterdir()):
-                if sub.is_dir() and "whisper" in sub.name.lower() and (sub / "model.bin").is_file():
-                    whisper_model_dir = str(sub)
-                    break
-            if whisper_model_dir:
-                break
+            if root.is_dir():
+                whisper_search_dirs.extend([
+                    root / "tools" / "asr" / "models",
+                    root / "tools" / "asr",
+                    root / "GPT_SoVITS" / "pretrained_models",
+                ])
+        whisper_model_dir = _find_whisper_model_dir(whisper_search_dirs)
 
     if not funasr_models:
         for f_cand in reg_funasr:
@@ -876,10 +935,11 @@ def _resolve_asr_environment() -> dict[str, Any]:
 
     # Whisper 能用的解释器：优先整合包（官方 Windows 包自带 faster_whisper），
     # 否则退到插件自己的私有运行环境（用宿主 pip --target 装的）。
+    gpt_python_ok, gpt_has_fw, gpt_python_error = _probe_python(gpt_python)
     whisper_python = ""
     whisper_run_env: dict[str, str] = {}
     whisper_mode = ""
-    if gpt_python and _has_faster_whisper(gpt_python):
+    if gpt_python and gpt_python_ok and gpt_has_fw:
         whisper_python, whisper_mode = gpt_python, "bundle"
     else:
         try:
@@ -896,6 +956,10 @@ def _resolve_asr_environment() -> dict[str, Any]:
     return {
         "current_python": sys.executable,
         "gpt_python": gpt_python,
+        "gpt_python_ok": gpt_python_ok,
+        "gpt_python_error": gpt_python_error,
+        "gsv_configured": gpt_path or env_gpt,
+        "gsv_root": gsv_root,
         # 整合包自带的 Windows runtime 里通常有 faster_whisper（1.1.1）；
         # 自建/移植环境可能没有，这时靠 whisper_python（私有环境）兜。
         "whisper_python": whisper_python,
@@ -1419,7 +1483,7 @@ def transcribe_audio_local(
                 logger.warning("nanami_persona: Faster-Whisper 转写失败，尝试其他后端: %s", exc)
 
         # 2. 中文模式或 Whisper 不可用/空结果：使用本地 FunASR Paraformer-Large
-        if env_info["gpt_python"] and env_info["funasr_models"] and language in ("zh", "auto"):
+        if env_info["gpt_python"] and env_info.get("gpt_python_ok", True) and env_info["funasr_models"] and language in ("zh", "auto"):
             try:
                 segs = _run_funasr_subprocess(
                     env_info["gpt_python"],
@@ -1474,7 +1538,7 @@ def transcribe_audio_local(
         reasons.append("没有 Vosk 模型可兜底")
     raise RuntimeError(
         "离线语音识别不可用：" + "；".join(reasons[:3]) +
-        "。可以在设置页「下载流水线 ASR 模型」补齐模型，或改用带 B 站字幕的视频链接。"
+        "。可以在设置页点击「一键配置 ASR 与建模环境」（ModelScope）补齐环境与模型，或改用带 B 站字幕的视频链接。"
     )
 
 

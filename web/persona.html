@@ -671,6 +671,57 @@
     .asr-dl-controls { grid-template-columns: 1fr; }
   }
 
+  /* 一键配置横幅与探测网格（对齐 nanami_cover 风格） */
+  .env-shell {
+    max-width: 920px;
+    margin: 14px auto 0;
+    padding: 0 16px;
+  }
+  .setup-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 15px;
+    border-radius: 13px;
+    border: 1px solid rgba(255, 143, 177, .35);
+    background: linear-gradient(135deg, rgba(255, 143, 177, .12), rgba(182, 149, 255, .10));
+  }
+  .setup-banner.ready {
+    border-color: rgba(127, 214, 165, .38);
+    background: linear-gradient(135deg, rgba(127, 214, 165, .11), rgba(182, 149, 255, .07));
+  }
+  .setup-banner .sb-main { flex: 1 1 300px; min-width: 0; }
+  .setup-banner .sb-title { font-size: 13px; font-weight: 700; color: var(--text); }
+  .setup-banner .sb-desc { font-size: 11.5px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
+  .setup-banner .sb-progress { margin-top: 8px; }
+  .setup-banner .sb-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .probe-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .probe-item {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    padding: 8px 11px;
+    min-width: 0;
+  }
+  .probe-item .k { font-size: 11px; color: var(--muted); }
+  .probe-item .v {
+    font-size: 12px;
+    font-weight: 600;
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .probe-item .v.ok { color: var(--green); }
+  .probe-item .v.warn { color: var(--amber); }
+  .probe-item .v.err { color: var(--red); }
+
   #toast {
     position: fixed;
     left: 50%;
@@ -714,6 +765,8 @@
   <span class="state"><span class="dot" id="lamp"></span><span id="state-text">载入中…</span></span>
   <button id="save" class="btn primary sm" disabled>保存设置</button>
 </header>
+
+<section class="env-shell" id="env-setup-host" hidden></section>
 
 <main class="shell" id="shell">
   <p class="loading">正在加载人格模型配置…</p>
@@ -1362,9 +1415,12 @@ function renderRecursivePanelInto(host) {
 
   state.buildJob = state.buildJob || null;
   state.asrSelectedModel = state.asrSelectedModel || "faster-whisper-small";
-  state.asrChannel = state.asrChannel || "mirror";
+  state.asrChannel = state.asrChannel || "modelscope";
   state.asrSnap = state.asrSnap || null;
   state.asrPollTimer = state.asrPollTimer || null;
+  state.envPollTimer = state.envPollTimer || null;
+  state.envWasRunning = false;
+  state.asrWasRunning = false;
 
   function stopAsrPolling() {
     if (state.asrPollTimer) {
@@ -1379,7 +1435,8 @@ function renderRecursivePanelInto(host) {
     const snap = state.asrSnap;
     const models = (snap && Array.isArray(snap.models)) ? snap.models : [];
     const channels = (snap && Array.isArray(snap.channels)) ? snap.channels : [
-      { id: "mirror", label: "国内加速镜像 (hf-mirror.com · 推荐)" },
+      { id: "modelscope", label: "魔搭社区 ModelScope（国内高速 · 推荐）" },
+      { id: "mirror", label: "HF-Mirror 镜像 (hf-mirror.com)" },
       { id: "official", label: "HuggingFace 官方 (huggingface.co)" },
     ];
     const env = (snap && snap.env) || {};
@@ -1430,6 +1487,7 @@ function renderRecursivePanelInto(host) {
     selModel.addEventListener("change", () => {
       state.asrSelectedModel = selModel.value;
       renderAsrPanelInto(host);
+      refreshEnvStatus();
     });
 
     const selCh = document.createElement("select");
@@ -1548,6 +1606,7 @@ function renderRecursivePanelInto(host) {
       state.asrLocalPathDraft = "";
       if (r.snapshot) state.asrSnap = r.snapshot;
       renderAsrPanelInto(el("asr-panel-host"));
+      refreshEnvStatus();
       toast(r.message || "已添加本地 ASR 模型", "ok");
     } catch (err) {
       toast("添加本地模型失败：" + err.message, "bad");
@@ -1560,6 +1619,7 @@ function renderRecursivePanelInto(host) {
       const r = (res && res.result) || res || {};
       if (r.snapshot) state.asrSnap = r.snapshot;
       renderAsrPanelInto(el("asr-panel-host"));
+      refreshEnvStatus();
       toast(r.message || "已移除本地模型挂载", "ok");
     } catch (err) {
       toast("移除失败：" + err.message, "bad");
@@ -1589,7 +1649,11 @@ function renderRecursivePanelInto(host) {
         state.asrSnap = snap;
         renderAsrPanelInto(el("asr-panel-host"));
         if (snap.any_running) {
+          state.asrWasRunning = true;
           state.asrPollTimer = window.setTimeout(refreshAsrModelStatus, 1000);
+        } else if (state.asrWasRunning) {
+          state.asrWasRunning = false;
+          refreshEnvStatus();
         }
       }
     } catch {}
@@ -1599,15 +1663,17 @@ function renderRecursivePanelInto(host) {
     try {
       const res = await apiAction("download_asr_model", {
         model_id: state.asrSelectedModel || "faster-whisper-small",
-        channel: state.asrChannel || "mirror",
+        channel: state.asrChannel || "modelscope",
       });
       const r = (res && res.result) || res || {};
       if (r.snapshot) state.asrSnap = r.snapshot;
       renderAsrPanelInto(el("asr-panel-host"));
       toast(r.message || "已开始下载模型", "ok");
       if ((r.snapshot && r.snapshot.any_running) || r.started) {
+        state.asrWasRunning = true;
         stopAsrPolling();
         state.asrPollTimer = window.setTimeout(refreshAsrModelStatus, 900);
+        refreshEnvStatus();
       }
     } catch (err) {
       toast("启动模型下载失败：" + err.message, "bad");
@@ -1665,11 +1731,39 @@ async function pollAutoBuildProgress() {
   }
 }
 
-// ── 环境横幅：缺 ffmpeg/ASR 时直接在页面顶部说清楚，并给一键安装 ──────────
+// ── 零基础一键配置横幅与探测卡片（对齐 nanami_cover + ModelScope 统一通道） ──────────
+function fmtEnvBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!n) return "";
+  if (n >= 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+  return Math.round(n / (1024 * 1024)) + " MB";
+}
+
+function stopEnvPolling() {
+  if (state.envPollTimer) {
+    window.clearTimeout(state.envPollTimer);
+    state.envPollTimer = null;
+  }
+}
+
 async function refreshEnvStatus() {
+  stopEnvPolling();
   try {
-    const res = await apiAction("env_status", {});
-    renderEnvBanner((res && res.result) || res || {});
+    const res = await apiAction("env_status", {
+      model_id: state.asrSelectedModel || "faster-whisper-small",
+    });
+    const rep = (res && res.result) || res || {};
+    renderEnvBanner(rep);
+    if (rep.any_running) {
+      state.envWasRunning = true;
+      state.envPollTimer = window.setTimeout(refreshEnvStatus, 1000);
+    } else if (state.envWasRunning) {
+      state.envWasRunning = false;
+      refreshAsrModelStatus();
+      if (rep.overall_ready) {
+        toast("ASR 与建模环境已全部就绪！", "ok");
+      }
+    }
     return res;
   } catch (err) {
     return null;
@@ -1677,122 +1771,130 @@ async function refreshEnvStatus() {
 }
 
 function renderEnvBanner(rep) {
-  const items = (rep && rep.items) || [];
-  const blocking = items.filter((i) => i.required && (!i.ok || i.japanese_ok === false));
-  const shell = el("shell");
-  let host = el("env-banner");
-  if (!blocking.length) { if (host) host.remove(); return; }
-  if (!shell) return;
-  if (!host) {
-    host = document.createElement("div");
-    host.id = "env-banner";
-    host.style.cssText = "margin:12px 0;padding:12px 14px;border:1px solid #e0a13a;border-radius:12px;" +
-      "background:#fdf3e0;color:#6b4a12;font-size:13px;line-height:1.65";
-    shell.parentNode.insertBefore(host, shell);
-  }
+  const host = el("env-setup-host");
+  if (!host || !rep) return;
+  host.hidden = false;
   host.innerHTML = "";
-  const head = document.createElement("div");
-  head.style.cssText = "font-weight:600;margin-bottom:6px";
-  head.textContent = "环境还缺：" + blocking.map((i) => String(i.label).split("（")[0]).join("、");
-  host.append(head);
-  blocking.forEach((item) => {
-    const line = document.createElement("div");
-    line.style.cssText = "margin:4px 0";
-    line.textContent = "· " + item.label + " — " + (item.hint || item.detail || "");
-    host.append(line);
-  });
-  const row = document.createElement("div");
-  row.style.cssText = "display:flex;gap:8px;margin-top:9px;flex-wrap:wrap;align-items:center";
-  if (blocking.some((i) => i.id === "ffmpeg")) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "btn primary sm";
-    b.textContent = "🛠 安装 ffmpeg";
-    b.addEventListener("click", () => installFfmpeg(b));
-    row.append(b);
+
+  const banner = document.createElement("div");
+  banner.className = "setup-banner" + (rep.overall_ready ? " ready" : "");
+
+  const main = document.createElement("div");
+  main.className = "sb-main";
+  const title = document.createElement("div");
+  title.className = "sb-title";
+  const desc = document.createElement("div");
+  desc.className = "sb-desc";
+
+  const gsvNote = (rep.gsv && rep.gsv.summary) ? (" " + rep.gsv.summary + "。") : "";
+  if (rep.overall_ready) {
+    title.textContent = "ASR 与建模环境已全部就绪";
+    desc.textContent = "FFmpeg、Faster-Whisper 推理引擎与本地语音模型均已到位，可直接进行无字幕 B 站视频音轨转写与一键构建。" + gsvNote;
+  } else if (rep.any_running) {
+    title.textContent = "正在一键配置 ASR 与建模环境…";
+    desc.textContent = rep.running_message || "正在通过 ModelScope 国内高速通道拉取并部署所需组件，完成后将自动刷新就绪状态。";
+  } else {
+    const sizeText = Number(rep.missing_bytes) > 0 ? ("（约 " + fmtEnvBytes(rep.missing_bytes) + "）") : "";
+    const missingText = Array.isArray(rep.missing_labels) && rep.missing_labels.length
+      ? rep.missing_labels.join("、")
+      : "必需组件";
+    title.textContent = "零基础一键配置建模与语音识别环境";
+    desc.textContent = "检测到尚缺 " + (rep.missing_count || 1) + " 项" + sizeText + "：" + missingText +
+      "。点击右侧按钮将自动保留已有组件与 GSV 目录资产，并统一通过 ModelScope 魔搭国内高速通道补齐剩余项。" + gsvNote;
   }
-  if (blocking.some((i) => i.id === "asr" && i.japanese_ok === false)) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "btn primary sm";
-    b.textContent = "🛠 安装 ASR 运行环境";
-    b.title = "用宿主自带 pip 把 faster-whisper 装进插件数据目录，约 250 MB";
-    b.addEventListener("click", () => installAsrRuntime(b));
-    row.append(b);
+  main.append(title, desc);
+
+  if (rep.any_running) {
+    const progWrap = document.createElement("div");
+    progWrap.className = "sb-progress";
+    const bar = document.createElement("div");
+    bar.className = "asr-dl-bar";
+    const fill = document.createElement("div");
+    fill.className = "asr-dl-fill";
+    fill.style.width = Math.max(4, Math.min(100, Number(rep.running_percent || 0))) + "%";
+    bar.append(fill);
+    progWrap.append(bar);
+    main.append(progWrap);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "sb-actions";
+  if (!rep.overall_ready) {
+    const setupBtn = document.createElement("button");
+    setupBtn.type = "button";
+    setupBtn.className = "btn primary sm";
+    setupBtn.disabled = Boolean(rep.any_running);
+    setupBtn.textContent = rep.any_running ? "一键配置进行中…" : "🚀 一键配置环境与模型";
+    setupBtn.addEventListener("click", () => startOneClickEnvSetup(setupBtn));
+    actions.append(setupBtn);
   }
   const again = document.createElement("button");
   again.type = "button";
   again.className = "btn sm";
-  again.textContent = "重新检查";
-  again.addEventListener("click", () => { refreshEnvStatus(); });
-  row.append(again);
-  const tip = document.createElement("span");
-  tip.style.cssText = "color:#9b7a3a;font-size:12px";
-  tip.textContent = "装好之后这条横幅会自己消失";
-  row.append(tip);
-  host.append(row);
-}
+  again.textContent = "🔄 重新检查";
+  again.addEventListener("click", () => {
+    refreshEnvStatus();
+    refreshAsrModelStatus();
+  });
+  actions.append(again);
 
-async function installAsrRuntime(btn) {
-  try {
-    btn.disabled = true;
-    btn.textContent = "正在安装…";
-    await apiAction("install_asr_runtime", {});
-    const timer = window.setInterval(async () => {
-      try {
-        const res = await apiAction("asr_runtime_status", {});
-        const st = (((res && res.result) || res || {}).install) || {};
-        if (st.status === "running") {
-          const pct = st.percent ? " " + Math.round(st.percent) + "%" : "";
-          btn.textContent = "正在安装…" + pct + (st.message ? " · " + String(st.message).slice(0, 40) : "");
-        } else if (st.status === "done") {
-          window.clearInterval(timer);
-          toast("ASR 运行环境已就绪（faster-whisper " + (st.installed_version || "") + "）", "ok");
-          refreshEnvStatus();
-        } else if (st.status === "error") {
-          window.clearInterval(timer);
-          btn.disabled = false;
-          btn.textContent = "🛠 重试安装 ASR 运行环境";
-          toast("安装失败：" + (st.error || "未知错误"), "bad");
-        }
-      } catch (err) { /* 下一轮再试 */ }
-    }, 1500);
-    window.setTimeout(() => window.clearInterval(timer), 20 * 60 * 1000);
-  } catch (err) {
-    btn.disabled = false;
-    btn.textContent = "🛠 重试安装 ASR 运行环境";
-    toast("安装失败：" + err.message, "bad");
+  banner.append(main, actions);
+  host.append(banner);
+
+  const checks = Array.isArray(rep.checks) ? rep.checks : [];
+  if (checks.length) {
+    const grid = document.createElement("div");
+    grid.className = "probe-grid";
+    checks.forEach((it) => {
+      const card = document.createElement("div");
+      card.className = "probe-item";
+      const k = document.createElement("div");
+      k.className = "k";
+      k.textContent = it.title || it.id;
+      const v = document.createElement("div");
+      const cls = it.level === "ok" ? "ok" : (it.level === "bad" ? "err" : "warn");
+      v.className = "v " + cls;
+      v.textContent = it.detail || (it.ok ? "已就绪" : "未就绪");
+      v.title = v.textContent;
+      card.append(k, v);
+      grid.append(card);
+    });
+    host.append(grid);
   }
 }
 
-async function installFfmpeg(btn) {
+async function startOneClickEnvSetup(btn) {
   try {
-    btn.disabled = true;
-    btn.textContent = "正在安装…";
-    await apiAction("install_ffmpeg", {});
-    const timer = window.setInterval(async () => {
-      try {
-        const res = await apiAction("ffmpeg_status", {});
-        const st = (((res && res.result) || res || {}).install) || {};
-        if (st.status === "running") {
-          btn.textContent = "正在安装… " + (st.message || "");
-        } else if (st.status === "done") {
-          window.clearInterval(timer);
-          toast("ffmpeg 已安装，可以开始构建了", "ok");
-          refreshEnvStatus();
-        } else if (st.status === "error") {
-          window.clearInterval(timer);
-          btn.disabled = false;
-          btn.textContent = "🛠 重试安装 ffmpeg";
-          toast("安装失败：" + (st.error || "未知错误"), "bad");
-        }
-      } catch (err) { /* 下一轮再试 */ }
-    }, 1200);
-    window.setTimeout(() => window.clearInterval(timer), 15 * 60 * 1000);
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "正在启动…";
+    }
+    const res = await apiAction("setup_persona_env", {
+      model_id: state.asrSelectedModel || "faster-whisper-small",
+      channel: "modelscope",
+    });
+    const r = (res && res.result) || res || {};
+    if (r.asr_models && Array.isArray(r.asr_models.models)) {
+      state.asrSnap = r.asr_models;
+      renderAsrPanelInto(el("asr-panel-host"));
+    }
+    if (r.report) {
+      renderEnvBanner(r.report);
+    }
+    toast(r.message || "已启动一键配置", r.kind === "info" ? "ok" : "ok");
+    if ((r.report && r.report.any_running) || (r.started && r.started.length)) {
+      state.envWasRunning = true;
+      stopEnvPolling();
+      state.envPollTimer = window.setTimeout(refreshEnvStatus, 900);
+      stopAsrPolling();
+      state.asrPollTimer = window.setTimeout(refreshAsrModelStatus, 900);
+    }
   } catch (err) {
-    btn.disabled = false;
-    btn.textContent = "🛠 重试安装 ffmpeg";
-    toast("安装失败：" + err.message, "bad");
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🚀 一键配置环境与模型";
+    }
+    toast("启动一键配置失败：" + err.message, "bad");
   }
 }
 
