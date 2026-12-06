@@ -63,6 +63,12 @@ contract:
   max_dialog_items: 3
   # 单个气泡的字数上限（原典平均 15 字，我们放宽到 34 给她留停顿）。
   max_speech_chars: 34
+  # auto 跟随宿主思维链开关，always 始终生成隐藏 COT，off 保留宿主规则。
+  cot_brain_mouth: "auto"
+  # 忙碌栏用通用状态代替内部分析。
+  cot_mask_busy_bar: true
+  # 模型读取历史时移除旧思维链（仅修改本轮请求副本）。
+  strip_old_cot_in_history: true
 
 memory:
   # 「他是谁」：她一开始不知道对面这个人叫什么。

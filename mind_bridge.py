@@ -279,13 +279,17 @@ class PersonaToolkit:
         self._stats["her_ok" if ok else "her_fail"] += 1
         return ok
 
-    def guard(self, texts: Sequence[str]) -> GuardResult | None:
+    def guard(self, texts: Sequence[str], *, skip_tics: Sequence[str] | None = None) -> GuardResult | None:
         """字面守卫：一批台词进，一批（可能被改过的）台词出。"""
         items = [str(one or "") for one in texts]
         bridge = self.guard_entry()
         if not items or not bridge.is_file() or not self._node:
             return GuardResult(texts=items, fixes=[])
-        payload = json.dumps({"texts": items}, ensure_ascii=False)
+        payload_dict: dict[str, Any] = {"texts": items}
+        clean_skip = [str(x).strip() for x in (skip_tics or ()) if str(x).strip()]
+        if clean_skip:
+            payload_dict["skip_tics"] = clean_skip
+        payload = json.dumps(payload_dict, ensure_ascii=False)
         raw = self._call_json(
             [str(bridge), str(self._toolkit_dir)],
             stdin_text=payload,

@@ -1,781 +1,57 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-color-scheme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>人格模型</title>
-<style>
-  :root {
-    --bg: #131118;
-    --panel: #1c1924;
-    --panel-2: #241f2e;
-    --panel-3: #2c2538;
-    --line: #302b3d;
-    --text: #efeaf6;
-    --muted: #9a93ad;
-    --pink: #ff8fb1;
-    --pink-soft: #ffb3c9;
-    --amber: #f0b866;
-    --green: #7fd6a5;
-    --red: #f08a8a;
-    --radius: 14px;
-    --label-col: 250px;
-    --ctrl-h: 36px;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    min-height: 100vh;
-    background: radial-gradient(1100px 520px at 15% -10%, #2a2238 0%, var(--bg) 62%);
-    color: var(--text);
-    font: 14px/1.55 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-    padding: 0 0 40px;
-  }
-
-  /* 顶部固定栏 */
-  header.topbar {
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    padding: 11px 20px;
-    background: rgba(19, 17, 24, .92);
-    backdrop-filter: blur(8px);
-    border-bottom: 1px solid var(--line);
-  }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .brand h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: .3px; }
-  .count-pill {
-    font-size: 11px;
-    color: var(--muted);
-    background: var(--panel-2);
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    padding: 2px 9px;
-    white-space: nowrap;
-  }
-  .pointer-pick {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-left: 4px;
-  }
-  .pointer-pick span { font-size: 12px; color: var(--muted); white-space: nowrap; }
-  .pointer-pick select {
-    width: auto;
-    min-width: 210px;
-    max-width: 340px;
-    height: 32px;
-    padding: 0 10px;
-    font-size: 12px;
-  }
-  header.topbar .state {
-    margin-left: auto;
-    font-size: 12px;
-    color: var(--muted);
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    white-space: nowrap;
-  }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); flex: 0 0 auto; }
-  .dot.on { background: var(--pink); box-shadow: 0 0 8px var(--pink); }
-  .dot.warn { background: var(--amber); }
-
-  .shell { max-width: 920px; margin: 0 auto; padding: 18px 16px 0; }
-
-  /* 统一按钮与控件尺寸，确保严格水平对齐 */
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: var(--ctrl-h);
-    padding: 0 14px;
-    border: 1px solid var(--line);
-    background: var(--panel-2);
-    color: var(--text);
-    border-radius: 10px;
-    font: inherit;
-    font-size: 13px;
-    cursor: pointer;
-    transition: border-color .15s, opacity .15s, background .15s, transform .05s;
-    white-space: nowrap;
-  }
-  .btn.sm { height: 32px; padding: 0 12px; font-size: 12px; border-radius: 9px; }
-  .btn:hover:not(:disabled) { border-color: var(--pink); }
-  .btn:active:not(:disabled) { transform: translateY(1px); }
-  .btn:disabled { opacity: .45; cursor: default; }
-  .btn.primary {
-    background: linear-gradient(160deg, #432f4f 0%, #2b2236 100%);
-    border-color: rgba(255, 143, 177, .5);
-    color: #fff;
-    font-weight: 500;
-  }
-  .btn.primary:hover:not(:disabled) { border-color: var(--pink); }
-  .btn.accent {
-    background: rgba(255, 143, 177, .13);
-    border-color: rgba(255, 143, 177, .45);
-    color: var(--pink-soft);
-  }
-  .btn.accent:hover:not(:disabled) { background: rgba(255, 143, 177, .22); border-color: var(--pink); }
-  .btn.danger {
-    color: var(--red);
-    border-color: rgba(240, 138, 138, .35);
-    background: transparent;
-  }
-  .btn.danger:hover:not(:disabled) { border-color: var(--red); background: rgba(240, 138, 138, .08); }
-
-  input[type="text"], input[type="number"], select, textarea {
-    width: 100%;
-    background: var(--panel-2);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    color: var(--text);
-    font: inherit;
-    font-size: 13px;
-  }
-  input[type="text"], input[type="number"], select {
-    height: var(--ctrl-h);
-    padding: 0 11px;
-  }
-  textarea {
-    padding: 9px 11px;
-    resize: vertical;
-    line-height: 1.6;
-    min-height: 84px;
-  }
-  textarea.soul-editor {
-    min-height: 360px;
-    font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei", monospace;
-    font-size: 13px;
-    line-height: 1.65;
-    padding: 12px 14px;
-    background: #17141e;
-  }
-  input:focus, select:focus, textarea:focus {
-    outline: none;
-    border-color: var(--pink);
-  }
-
-  /* 卡片 */
-  .card {
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    padding: 16px 18px;
-    margin-bottom: 14px;
-  }
-  .card-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 10px;
-  }
-  .card-title-wrap {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-  .card h2 {
-    font-size: 14px;
-    font-weight: 600;
-    margin: 0;
-    color: var(--pink-soft);
-    letter-spacing: .3px;
-  }
-  .id-badge {
-    font-family: "Cascadia Mono", "Consolas", monospace;
-    font-size: 11px;
-    color: var(--muted);
-    background: var(--panel-2);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 1px 7px;
-  }
-  .head-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-  .card .desc {
-    color: var(--muted);
-    font-size: 12px;
-    margin: -4px 0 12px;
-    line-height: 1.5;
-  }
-
-  /* 统一两列对齐行（同 mind.html 视觉基线） */
-  .rows {
-    display: flex;
-    flex-direction: column;
-  }
-  .row {
-    display: grid;
-    grid-template-columns: var(--label-col) minmax(0, 1fr);
-    gap: 8px 18px;
-    align-items: center;
-    padding: 10px 0;
-    border-top: 1px solid rgba(255, 255, 255, .05);
-  }
-  .row:first-child { border-top: 0; padding-top: 2px; }
-  .row:last-child { padding-bottom: 2px; }
-  .row.top-align { align-items: start; }
-  .row-meta { min-width: 0; }
-  .row-label { font-size: 13px; font-weight: 500; color: var(--text); line-height: 1.4; }
-  .row-hint { font-size: 11px; color: var(--muted); line-height: 1.45; margin-top: 2px; }
-  .row-ctrl { min-width: 0; }
-
-  /* 统一开关控件 */
-  .toggle-wrap {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    height: var(--ctrl-h);
-    cursor: pointer;
-    user-select: none;
-  }
-  .toggle {
-    position: relative;
-    width: 40px;
-    height: 22px;
-    flex: 0 0 auto;
-  }
-  .toggle input {
-    position: absolute;
-    opacity: 0;
-    width: 0;
-    height: 0;
-  }
-  .toggle-track {
-    position: absolute;
-    inset: 0;
-    border-radius: 999px;
-    background: var(--panel-3);
-    border: 1px solid var(--line);
-    transition: background .16s, border-color .16s;
-  }
-  .toggle-track::after {
-    content: "";
-    position: absolute;
-    left: 3px;
-    top: 2px;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: var(--muted);
-    transition: transform .16s, background .16s;
-  }
-  .toggle input:checked + .toggle-track {
-    background: rgba(255, 143, 177, .24);
-    border-color: var(--pink);
-  }
-  .toggle input:checked + .toggle-track::after {
-    transform: translateX(17px);
-    background: var(--pink);
-  }
-  .toggle-state {
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .toggle-state.on { color: var(--pink-soft); }
-
-  /* 严格水平居中对齐的单行操作条（下拉 + 按钮同高同行） */
-  .action-row {
-    display: grid;
-    grid-template-columns: 84px minmax(0, 1fr) auto;
-    gap: 10px;
-    align-items: center;
-    padding: 10px 12px;
-    border-radius: 11px;
-    background: rgba(255, 255, 255, .025);
-    border: 1px solid rgba(255, 255, 255, .06);
-    margin-bottom: 12px;
-  }
-  .action-row .ar-label {
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--muted);
-    white-space: nowrap;
-  }
-  .action-row .btn-group {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  /* 标签胶囊 */
-  .soul-stats {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-  }
-  .pill {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: var(--panel-3);
-    border: 1px solid var(--line);
-    color: var(--pink-soft);
-    font-size: 11px;
-    line-height: 1.5;
-  }
-  .pill.muted { color: var(--muted); }
-
-  .llm-banner {
-    margin: 0 0 12px;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: rgba(255, 143, 177, .07);
-    border: 1px solid rgba(255, 143, 177, .28);
-  }
-  .llm-banner-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 4px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--pink-soft);
-  }
-  .llm-banner-close {
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    font-size: 14px;
-    padding: 0 4px;
-    line-height: 1;
-  }
-  .llm-banner-close:hover { color: var(--text); }
-  .llm-banner p {
-    margin: 0 0 8px;
-    font-size: 12px;
-    color: var(--text);
-    line-height: 1.5;
-  }
-  .llm-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  /* 卡片内部次级折叠区（如高级路径 / 模板元信息） */
-  details.sub-fold {
-    margin-top: 12px;
-    padding-top: 10px;
-    border-top: 1px dashed rgba(255, 255, 255, .08);
-  }
-  details.sub-fold summary {
-    cursor: pointer;
-    list-style: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    font-size: 12px;
-    color: var(--muted);
-    user-select: none;
-    padding: 2px 0;
-  }
-  details.sub-fold summary::-webkit-details-marker { display: none; }
-  details.sub-fold summary:hover { color: var(--text); }
-  details.sub-fold .fold-left::before {
-    content: "▸ ";
-    display: inline-block;
-    transition: transform .15s;
-  }
-  details.sub-fold[open] .fold-left::before {
-    transform: rotate(90deg);
-  }
-  details.sub-fold[open] summary { margin-bottom: 10px; }
-  details.sub-fold .fold-summary-val {
-    font-size: 11px;
-    color: var(--muted);
-    opacity: .8;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 55%;
-  }
-
-  /* 整张可折叠卡片（低频参数） */
-  details.card summary {
-    cursor: pointer;
-    list-style: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    user-select: none;
-  }
-  details.card summary::-webkit-details-marker { display: none; }
-  details.card summary .toggle-tip {
-    font-size: 11px;
-    color: var(--muted);
-  }
-  details.card[open] summary { margin-bottom: 10px; }
-
-  .grid-2col {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px 14px;
-    margin-bottom: 4px;
-  }
-  .mini-field {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    min-width: 0;
-  }
-  .mini-field label {
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text);
-  }
-  .mini-field .row-hint { margin-top: 0; }
-  .corpus-status-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 12px;
-    padding: 8px 12px;
-    border-radius: 10px;
-    background: var(--panel-2);
-    border: 1px solid var(--line);
-    margin-bottom: 12px;
-    font-size: 12px;
-  }
-  .corpus-status-meta { color: var(--muted); }
-  .corpus-status-val { color: var(--pink-soft); font-weight: 500; }
-  .sub-fold-body { display: flex; flex-direction: column; gap: 10px; }
-  .sub-group {
-    margin-top: 12px;
-    padding-top: 10px;
-    border-top: 1px dashed rgba(255, 255, 255, .08);
-  }
-  .sub-group:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
-  .sub-group-title {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--pink-soft);
-    margin: 0 0 8px;
-  }
-
-  /* 递归语料采集实时面板 */
-  .rec-panel {
-    margin: 10px 0 12px;
-    padding: 12px 14px;
-    border-radius: 12px;
-    background: #17141e;
-    border: 1px solid rgba(255, 143, 177, .35);
-  }
-  .rec-panel.done { border-color: rgba(127, 214, 165, .45); }
-  .rec-panel.error { border-color: rgba(240, 138, 138, .5); }
-  .rec-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 8px;
-  }
-  .rec-title-wrap {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-  .rec-badge {
-    font-size: 11px;
-    font-weight: 600;
-    padding: 2px 9px;
-    border-radius: 999px;
-    background: rgba(255, 143, 177, .16);
-    border: 1px solid rgba(255, 143, 177, .45);
-    color: var(--pink-soft);
-    white-space: nowrap;
-  }
-  .rec-panel.done .rec-badge {
-    background: rgba(127, 214, 165, .15);
-    border-color: rgba(127, 214, 165, .45);
-    color: var(--green);
-  }
-  .rec-panel.error .rec-badge {
-    background: rgba(240, 138, 138, .15);
-    border-color: rgba(240, 138, 138, .45);
-    color: var(--red);
-  }
-  .rec-current {
-    font-size: 12px;
-    color: var(--text);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 460px;
-  }
-  .rec-meta {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .bucket-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-    margin: 10px 0;
-  }
-  .bucket-cell {
-    background: var(--panel-2);
-    border: 1px solid var(--line);
-    border-radius: 9px;
-    padding: 7px 9px;
-  }
-  .bucket-cell.full { border-color: rgba(127, 214, 165, .45); }
-  .bucket-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 11.5px;
-    margin-bottom: 5px;
-  }
-  .bucket-name { color: var(--text); font-weight: 500; }
-  .bucket-num { color: var(--muted); font-family: "Cascadia Mono", "Consolas", monospace; }
-  .bucket-cell.full .bucket-num { color: var(--green); font-weight: 600; }
-  .bucket-bar-bg {
-    height: 5px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, .07);
-    overflow: hidden;
-  }
-  .bucket-bar-fill {
-    height: 100%;
-    border-radius: 999px;
-    background: var(--pink);
-    transition: width .25s ease;
-  }
-  .bucket-cell.full .bucket-bar-fill { background: var(--green); }
-  .rec-log {
-    max-height: 145px;
-    overflow-y: auto;
-    background: #110f16;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    padding: 8px 10px;
-    font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei", monospace;
-    font-size: 11.5px;
-    line-height: 1.55;
-    color: var(--muted);
-    white-space: pre-wrap;
-  }
-  .asr-dl-box {
-    margin-top: 12px;
-    padding: 11px 13px;
-    border-radius: 10px;
-    border: 1px solid var(--line);
-    background: var(--panel-2);
-  }
-  .asr-dl-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin-bottom: 8px;
-  }
-  .asr-dl-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
-  .asr-badge {
-    font-size: 11.5px;
-    padding: 2px 8px;
-    border-radius: 999px;
-    border: 1px solid var(--line);
-    color: var(--muted);
-  }
-  .asr-badge.ok { color: var(--green); border-color: rgba(127, 214, 165, .45); }
-  .asr-badge.warn { color: var(--pink); border-color: rgba(244, 180, 200, .4); }
-  .asr-dl-controls {
-    display: grid;
-    grid-template-columns: 1.2fr 1fr auto auto;
-    gap: 8px;
-    align-items: center;
-    margin-bottom: 8px;
-  }
-  .asr-dl-bar {
-    height: 7px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, .08);
-    overflow: hidden;
-    margin: 6px 0;
-  }
-  .asr-dl-fill {
-    height: 100%;
-    border-radius: 999px;
-    background: linear-gradient(90deg, var(--pink), #9fd6ff);
-    transition: width .22s ease;
-  }
-  .asr-dl-fill.ok { background: var(--green); }
-  .asr-dl-meta { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
-  .asr-local-row {
-    margin-top: 9px;
-    padding-top: 9px;
-    border-top: 1px dashed var(--line);
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    flex-wrap: wrap;
-  }
-  .asr-local-row input[type="text"] { flex: 1 1 260px; min-width: 180px; }
-  .asr-local-list {
-    margin-top: 7px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .asr-local-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 3px 8px;
-    border-radius: 999px;
-    border: 1px solid rgba(127, 214, 165, .4);
-    background: rgba(127, 214, 165, .08);
-    font-size: 11.5px;
-    color: var(--text);
-  }
-  .asr-local-chip button {
-    border: none;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    font-size: 12px;
-    padding: 0 2px;
-  }
-  .asr-local-chip button:hover { color: var(--red); }
-  @media (max-width: 720px) {
-    .bucket-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .asr-dl-controls { grid-template-columns: 1fr; }
-  }
-
-  /* 一键配置横幅与探测网格（对齐 nanami_cover 风格） */
-  .env-shell {
-    max-width: 920px;
-    margin: 14px auto 0;
-    padding: 0 16px;
-  }
-  .setup-banner {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    padding: 13px 15px;
-    border-radius: 13px;
-    border: 1px solid rgba(255, 143, 177, .35);
-    background: linear-gradient(135deg, rgba(255, 143, 177, .12), rgba(182, 149, 255, .10));
-  }
-  .setup-banner.ready {
-    border-color: rgba(127, 214, 165, .38);
-    background: linear-gradient(135deg, rgba(127, 214, 165, .11), rgba(182, 149, 255, .07));
-  }
-  .setup-banner .sb-main { flex: 1 1 300px; min-width: 0; }
-  .setup-banner .sb-title { font-size: 13px; font-weight: 700; color: var(--text); }
-  .setup-banner .sb-desc { font-size: 11.5px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
-  .setup-banner .sb-progress { margin-top: 8px; }
-  .setup-banner .sb-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .probe-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 8px;
-    margin-top: 10px;
-  }
-  .probe-item {
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 11px;
-    padding: 8px 11px;
-    min-width: 0;
-  }
-  .probe-item .k { font-size: 11px; color: var(--muted); }
-  .probe-item .v {
-    font-size: 12px;
-    font-weight: 600;
-    margin-top: 2px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .probe-item .v.ok { color: var(--green); }
-  .probe-item .v.warn { color: var(--amber); }
-  .probe-item .v.err { color: var(--red); }
-
-  #toast {
-    position: fixed;
-    left: 50%;
-    bottom: 20px;
-    transform: translateX(-50%) translateY(10px);
-    max-width: min(640px, 88vw);
-    background: var(--panel-2);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 9px 16px;
-    font-size: 13px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity .18s, transform .18s;
-    z-index: 40;
-  }
-  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-  #toast.ok { border-color: rgba(127, 214, 165, .45); }
-  #toast.bad { border-color: rgba(240, 138, 138, .5); color: var(--red); }
-
-  .loading { color: var(--muted); font-size: 13px; padding: 24px 4px; }
-  @media (max-width: 720px) {
-    .row { grid-template-columns: 1fr; gap: 6px; }
-    .grid-2col { grid-template-columns: 1fr; }
-    .action-row { grid-template-columns: 1fr; }
-    .action-row .btn-group { justify-content: flex-start; flex-wrap: wrap; }
-  }
-</style>
+<link rel="stylesheet" href="./ui-theme.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">
-    <h1>人格模型</h1>
-    <span class="count-pill" id="pointer-count" hidden></span>
+  <div class="topbar-inner">
+    <div class="topbar-left" id="active-role" hidden>
+      <select id="role-select" class="role-select" aria-label="当前角色" disabled></select>
+      <label class="switch-label">
+        <span class="switch"><input id="role-enabled" type="checkbox" role="switch" disabled><span class="slider"></span></span>
+        启用
+      </label>
+      <button id="btn-onboard" class="button button--small" type="button" disabled>+ 接入</button>
+    </div>
+    <div class="topbar-actions">
+      <button class="button button--small env-chip" id="env-chip" type="button" aria-controls="env-setup-host" hidden>
+        <span class="dot" id="env-dot"></span><span id="env-text">检查环境中</span>
+      </button>
+      <span class="state" role="status"><span class="dot" id="lamp"></span><span id="state-text">载入中…</span></span>
+      <button id="save" class="button button--primary" type="button" disabled>保存</button>
+    </div>
   </div>
-  <div class="pointer-pick" id="pointer-wrap" hidden>
-    <span>当前指针</span>
-    <select id="pointer-select"></select>
-  </div>
-  <span class="state"><span class="dot" id="lamp"></span><span id="state-text">载入中…</span></span>
-  <button id="save" class="btn primary sm" disabled>保存设置</button>
 </header>
 
-<section class="env-shell" id="env-setup-host" hidden></section>
+<div class="subnav-bar">
+  <div class="segmented" id="persona-tabs" role="tablist" aria-label="人格模型设置">
+    <button class="button button--ghost" type="button" id="tab-profile" role="tab" aria-selected="true" aria-controls="profile-panel">角色与人格壳</button>
+    <button class="button button--ghost" type="button" id="tab-corpus" role="tab" aria-selected="false" aria-controls="corpus-panel" tabindex="-1">自动建模与语料</button>
+    <button class="button button--ghost" type="button" id="tab-system" role="tab" aria-selected="false" aria-controls="system-panel" tabindex="-1">高级与系统</button>
+  </div>
+</div>
 
 <main class="shell" id="shell">
-  <p class="loading">正在加载人格模型配置…</p>
+  <section class="tab-panel" id="profile-panel" role="tabpanel" aria-labelledby="tab-profile" tabindex="0">
+    <p class="loading">正在加载人格模型配置…</p>
+  </section>
+  <section class="tab-panel" id="corpus-panel" role="tabpanel" aria-labelledby="tab-corpus" tabindex="0" hidden></section>
+  <section class="tab-panel" id="system-panel" role="tabpanel" aria-labelledby="tab-system" tabindex="0" hidden>
+    <section class="card env-shell" id="env-setup-host" tabindex="-1" aria-label="环境诊断">
+      <p class="loading">正在检查环境…</p>
+    </section>
+    <div id="system-fields"></div>
+  </section>
 </main>
 
-<div id="toast"></div>
+<div id="toast" role="status"></div>
 
+<script src="./ui-bridge.js"></script>
 <script>
-const PLUGIN = "community.nanami.persona";
 const PAGE = "persona_settings";
 
 const state = {
@@ -783,93 +59,35 @@ const state = {
   values: {},
   draft: {},
   savedSnapshot: "",
-  token: "",
   busy: "",
-  createDrawerOpen: false,
+  savingEnabled: false,
   lastAutofill: null,
   buildJob: null,
   buildPollTimer: null,
+  asrSelectedModel: "faster-whisper-small",
+  asrChannel: "modelscope",
+  asrSnap: null,
+  asrPollTimer: null,
+  envPollTimer: null,
+  envWasRunning: false,
+  asrWasRunning: false,
 };
 
-const el = (id) => document.getElementById(id);
-
-function tokenFromUrl() {
-  const params = new URLSearchParams(window.location.search);
-  return params.get("shinsekai_bridge_token") || params.get("token") || "";
-}
-
-function withToken(url) {
-  if (!state.token) return url;
-  return url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(state.token);
-}
-
-async function apiGet() {
-  const resp = await fetch(withToken("/api/plugins/" + encodeURIComponent(PLUGIN) + "/ui?_=" + Date.now()), {
-    credentials: "same-origin",
-    cache: "no-store",
-  });
-  if (!resp.ok) throw new Error("HTTP " + resp.status);
-  return resp.json();
-}
-
-async function apiSave(bodyValues) {
-  const url = withToken("/api/plugins/" + encodeURIComponent(PLUGIN) + "/ui/" + encodeURIComponent(PAGE) + "/config");
-  const resp = await fetch(url, {
-    method: "POST",
-    credentials: "same-origin",
-    cache: "no-store",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ values: bodyValues }),
-  });
-  let data = null;
-  try { data = await resp.json(); } catch {}
-  if (!resp.ok) throw new Error((data && data.message) || ("HTTP " + resp.status));
-  return data || {};
-}
-
-async function apiAction(actionId, bodyValues) {
-  const url = withToken(
-    "/api/plugins/" + encodeURIComponent(PLUGIN) +
-    "/ui/" + encodeURIComponent(PAGE) +
-    "/actions/" + encodeURIComponent(actionId)
-  );
-  const resp = await fetch(url, {
-    method: "POST",
-    credentials: "same-origin",
-    cache: "no-store",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ values: bodyValues }),
-  });
-  let data = null;
-  try { data = await resp.json(); } catch {}
-  if (!resp.ok) throw new Error((data && data.message) || ("HTTP " + resp.status));
-  return data || {};
-}
-
-function setLamp(kind, text) {
-  el("lamp").className = "dot" + (kind === "on" ? " on" : kind === "warn" ? " warn" : "");
-  el("state-text").textContent = text;
-}
-
-function toast(msg, kind) {
-  const box = el("toast");
-  box.textContent = msg;
-  box.className = "show" + (kind ? " " + kind : "");
-  window.clearTimeout(toast.timer);
-  toast.timer = window.setTimeout(() => { box.className = ""; }, 4200);
-}
+const { el, setLamp, toast, loadError, updateSync, roleName, askConfirm, showDialog, fillOptions, allowDiscard } = NanamiUI;
+const { apiGet, apiSave, apiAction } = NanamiUI.createBridge(PAGE);
 
 function dirty() {
   return JSON.stringify(state.draft) !== state.savedSnapshot;
 }
 
 function refreshSaveState() {
-  el("save").disabled = state.busy !== "" || !dirty();
-  if (state.busy) {
-    setLamp("warn", state.busy);
-    return;
-  }
-  setLamp(dirty() ? "warn" : "on", dirty() ? "有未保存修改" : "已同步");
+  const busy = Boolean(state.busy);
+  el("save").disabled = busy || !dirty();
+  el("role-select").disabled = busy;
+  el("role-enabled").disabled = busy;
+  el("btn-onboard").disabled = busy;
+  el("shell").inert = busy && !state.savingEnabled && state.busy !== "递归采集中…";
+  updateSync(state.busy, dirty());
 }
 
 function groupById(id) {
@@ -887,12 +105,13 @@ function isVisible(field) {
   return Object.entries(cond).every(([k, expected]) => state.draft[k] === expected);
 }
 
-function hydratePage(page) {
+function hydratePage(page, pending = {}) {
   state.schema = Array.isArray(page && page.schema) ? page.schema : [];
   state.values = Object.assign({}, (page && page.values) || {});
   state.draft = Object.assign({}, state.values);
-  state.savedSnapshot = JSON.stringify(state.draft);
-  renderPointerBar();
+  state.savedSnapshot = JSON.stringify(state.values);
+  Object.assign(state.draft, pending);
+  renderCharacterBar();
   renderAll();
   refreshSaveState();
 }
@@ -906,53 +125,134 @@ function unboundHostNames() {
     .map((o) => o.value);
 }
 
-function renderPointerBar() {
-  const grp = groupById("pointer_switch");
-  const f = fieldOf(grp, "_active_edit_id");
-  const wrap = el("pointer-wrap");
-  const sel = el("pointer-select");
-  const cnt = el("pointer-count");
-  if (!f || !Array.isArray(f.options) || !f.options.length) {
-    wrap.hidden = true;
-    cnt.hidden = true;
+function renderCharacterBar() {
+  const field = fieldOf(groupById("pointer_switch"), "_active_edit_id");
+  const options = field?.options || [];
+  const current = options.find((option) => option.value === state.values._active_edit_id);
+  el("active-role").hidden = !options.length;
+  el("role-enabled").checked = Boolean(state.values["pointer.enabled"]);
+  const select = el("role-select");
+  select.replaceChildren(...options.map((option) => {
+    const active = option === current;
+    const enabled = active ? Boolean(state.values["pointer.enabled"]) : option.label.endsWith(" · 启用）");
+    const label = roleName(option) + (enabled ? "" : "（停用）");
+    return new Option(label, option.value);
+  }));
+  if (current) select.value = current.value;
+  const canOnboard = Boolean(fieldOf(groupById("pointer_switch"), "_new_character_name"));
+  const unboundCount = unboundHostNames().length;
+  el("btn-onboard").hidden = !canOnboard;
+  el("btn-onboard").textContent = unboundCount ? `+ 接入 (${unboundCount})` : "+ 接入";
+}
+
+el("role-select").addEventListener("change", (event) => {
+  switchRole(event.target.value);
+});
+el("btn-onboard").addEventListener("click", () => onboardRole());
+
+async function onboardRole(preselected) {
+  if (state.busy) return;
+  const field = fieldOf(groupById("pointer_switch"), "_new_character_name");
+  const content = document.createElement("div");
+  content.className = "onboarding-form";
+  content.innerHTML = '<label class="field"><span>角色来源</span><select autofocus></select></label>' +
+    '<label class="field" hidden><span>角色名称</span><input type="text" placeholder="留空自动生成"></label>' +
+    '<fieldset><legend>创建方式</legend>' +
+    '<label><input type="radio" name="mode" value="create_from_template" checked>从空白模板创建</label>' +
+    '<label><input type="radio" name="mode" value="clone_current_profile">复制当前角色设定</label></fieldset>';
+  const select = content.querySelector("select");
+  const nameInput = content.querySelector('input[type="text"]');
+  const customOption = document.createElement("option");
+  customOption.textContent = "自定义角色";
+  const options = (field?.options || []).filter((option) => option.value !== "__auto__");
+  const unbound = new Set(unboundHostNames());
+  const initialHost = preselected || options.find((option) => unbound.has(option.value))?.value;
+  fillOptions(select, options, initialHost, (option) =>
+    option.value + (unbound.has(option.value) ? "" : "（已接入）"));
+  select.append(customOption);
+  if (!initialHost) customOption.selected = true;
+  const syncName = () => { nameInput.parentElement.hidden = !customOption.selected; };
+  select.addEventListener("change", syncName);
+  syncName();
+  if (dirty()) {
+    const notice = document.createElement("p");
+    notice.className = "hint";
+    notice.textContent = "接入后将切换到新角色，当前未保存修改会被丢弃。";
+    content.append(notice);
+  }
+  const choice = await showDialog({
+    title: "接入角色人格", content, confirmLabel: "接入角色",
+    readValue: () => ({
+      name: customOption.selected ? nameInput.value.trim() || "__auto__" : select.value,
+      action: content.querySelector('input[name="mode"]:checked').value,
+    }),
+  });
+  if (!choice) return;
+  const ok = await runAction(choice.action, "正在接入角色…", null, { _new_character_name: choice.name });
+  if (ok) selectTab("tab-profile");
+}
+
+async function switchRole(picked) {
+  if (state.busy || !picked || picked === state.values._active_edit_id) return;
+  if (!(await allowDiscard(dirty()))) {
+    el("role-select").value = state.values._active_edit_id;
     return;
   }
-  wrap.hidden = false;
-  cnt.hidden = false;
-  cnt.textContent = f.options.length + " 个指针";
-  sel.innerHTML = "";
-
-  const unbound = unboundHostNames();
-  if (unbound.length) {
-    const gExisting = document.createElement("optgroup");
-    gExisting.label = "已有角色指针";
-    f.options.forEach((o) => {
-      const opt = document.createElement("option");
-      opt.value = o.value;
-      opt.textContent = o.label;
-      gExisting.append(opt);
-    });
-    sel.append(gExisting);
-
-    const gNew = document.createElement("optgroup");
-    gNew.label = "＋ 未绑定宿主角色（点击直接新建绑定）";
-    unbound.forEach((name) => {
-      const opt = document.createElement("option");
-      opt.value = "__quick_create__:" + name;
-      opt.textContent = "＋ " + name + "（一键新建指针）";
-      gNew.append(opt);
-    });
-    sel.append(gNew);
-  } else {
-    f.options.forEach((o) => {
-      const opt = document.createElement("option");
-      opt.value = o.value;
-      opt.textContent = o.label;
-      sel.append(opt);
-    });
+  state.busy = "切换角色…";
+  refreshSaveState();
+  try {
+    const res = await apiSave({ _active_edit_id: picked });
+    if (res.page) {
+      state.lastAutofill = null;
+      hydratePage(res.page);
+    }
+    const label = el("role-select").selectedOptions?.[0]?.textContent || "";
+    toast("已切换到：" + label.replace(/（停用）$/, ""), "ok");
+  } catch (err) {
+    renderCharacterBar();
+    toast("切换失败：" + err.message, "bad");
+  } finally {
+    state.busy = "";
+    refreshSaveState();
   }
-  sel.value = String(state.draft._active_edit_id ?? f.defaultValue ?? f.options[0].value);
 }
+
+el("role-enabled").addEventListener("change", async (event) => {
+  if (state.busy) return;
+  const key = "pointer.enabled";
+  const enabled = event.target.checked;
+  const roleId = state.values._active_edit_id;
+  state.savingEnabled = true;
+  state.busy = "同步角色状态…";
+  refreshSaveState();
+  try {
+    // A partial config save only updates the pointer. Full values can rewrite
+    // the role package, rebind the host character and write global settings.
+    const payload = { _active_edit_id: roleId, [key]: enabled };
+    let res = await apiSave(payload);
+    if (res.page?.values?._active_edit_id === roleId && res.page.values[key] !== enabled) {
+      // A different tab can change the active role. The first save selects it.
+      res = await apiSave(payload);
+    }
+    const values = res.page?.values;
+    if (values?._active_edit_id !== roleId || values[key] !== enabled) {
+      throw new Error("角色状态已在其他页面更改，请重试");
+    }
+    state.schema = res.page.schema || state.schema;
+    state.values[key] = values[key];
+    state.draft[key] = values[key];
+    state.savedSnapshot = JSON.stringify(state.values);
+    renderCharacterBar();
+    toast(enabled ? "角色已启用" : "角色已停用", "ok");
+  } catch (err) {
+    event.target.checked = Boolean(state.values[key]);
+    toast("同步失败：" + err.message, "bad");
+  } finally {
+    state.savingEnabled = false;
+    state.busy = "";
+    refreshSaveState();
+  }
+});
 
 function makeInlineInput(field, { onVisibilityChange } = {}) {
   const val = state.draft[field.key] ?? field.defaultValue;
@@ -989,7 +289,7 @@ function makeInlineInput(field, { onVisibilityChange } = {}) {
     (field.options || []).forEach((o) => {
       const opt = document.createElement("option");
       opt.value = o.value;
-      opt.textContent = o.label;
+      opt.textContent = o.label.replace("插件指针：", "已接入角色：");
       sel.append(opt);
     });
     sel.value = String(val ?? "");
@@ -1003,7 +303,7 @@ function makeInlineInput(field, { onVisibilityChange } = {}) {
 
   if (field.type === "textarea") {
     const ta = document.createElement("textarea");
-    ta.placeholder = field.placeholder || "";
+    ta.placeholder = field.key === "_corpus_raw_text" ? "粘贴原作剧本、台词摘录或对话资料" : field.placeholder || "";
     ta.value = String(val ?? "");
     ta.addEventListener("input", () => {
       state.draft[field.key] = ta.value;
@@ -1038,6 +338,14 @@ function makeInlineInput(field, { onVisibilityChange } = {}) {
   return inp;
 }
 
+const fieldLabels = {
+  "pointer.character_name": "绑定宿主角色",
+  "pointer.profile_dir": "角色包目录",
+  "pointer.state_root": "独立状态目录",
+  "pointer.chat_key_prefix": "会话键前缀",
+  "profile.soul.file": "人格壳文件",
+};
+
 function makeRowsList(fields) {
   const list = document.createElement("div");
   list.className = "rows";
@@ -1053,7 +361,7 @@ function makeRowsList(fields) {
       meta.className = "row-meta";
       const lb = document.createElement("div");
       lb.className = "row-label";
-      lb.textContent = f.label;
+      lb.textContent = fieldLabels[f.key] || f.label;
       meta.append(lb);
       if (f.description) {
         const hint = document.createElement("div");
@@ -1064,7 +372,9 @@ function makeRowsList(fields) {
 
       const ctrl = document.createElement("div");
       ctrl.className = "row-ctrl";
-      ctrl.append(makeInlineInput(f, { onVisibilityChange: rebuild }));
+      const input = makeInlineInput(f, { onVisibilityChange: rebuild });
+      (input.matches("input, select, textarea") ? input : input.querySelector("input"))?.setAttribute("aria-label", lb.textContent);
+      ctrl.append(input);
       row.append(meta, ctrl);
       list.append(row);
     });
@@ -1073,73 +383,31 @@ function makeRowsList(fields) {
   return list;
 }
 
-// 宿主把插件页放在 iframe 里，而 iframe 里的 window.confirm 是 WKWebView 原生的：
-// 平台没有实现它，调用直接返回 false（连对话框都不弹）。于是所有「带确认文案」的动作
-// 都会在 `if (!(await askConfirm(...))) return;` 这一行静默中止，看起来就是点了没反应。
-// 这里用一个页面内弹层代替，返回 Promise<boolean>。
-function askConfirm(message) {
-  return new Promise((resolve) => {
-    const mask = document.createElement("div");
-    mask.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:2147483647";
-    const box = document.createElement("div");
-    box.style.cssText = "width:min(540px,88vw);background:#fff;color:#2b2b2b;border-radius:14px;padding:20px 22px;box-shadow:0 16px 48px rgba(0,0,0,.3);font:14px/1.65 -apple-system,system-ui,'Segoe UI',sans-serif";
-    const text = document.createElement("div");
-    text.textContent = message;
-    text.style.cssText = "white-space:pre-wrap;margin-bottom:18px";
-    const row = document.createElement("div");
-    row.style.cssText = "display:flex;gap:10px;justify-content:flex-end";
-    const makeBtn = (label, primary) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = label;
-      b.style.cssText = "padding:8px 18px;border-radius:9px;font-size:14px;cursor:pointer;border:1px solid " +
-        (primary ? "#e0788f" : "#d8d8d8") + ";background:" + (primary ? "#ec78a0" : "#fff") +
-        ";color:" + (primary ? "#fff" : "#444");
-      return b;
-    };
-    const cancel = makeBtn("取消", false);
-    const ok = makeBtn("确定", true);
-    const onKey = (e) => { if (e.key === "Escape") close(false); };
-    function close(value) {
-      mask.remove();
-      document.removeEventListener("keydown", onKey);
-      resolve(value);
-    }
-    cancel.addEventListener("click", () => close(false));
-    ok.addEventListener("click", () => close(true));
-    mask.addEventListener("click", (e) => { if (e.target === mask) close(false); });
-    document.addEventListener("keydown", onKey);
-    row.append(cancel, ok);
-    box.append(text, row);
-    mask.append(box);
-    document.body.append(mask);
-    ok.focus();
-  });
-}
-
 async function runAction(actionId, busyLabel, confirmText, overrideValues, { preserveSoulDraft = false } = {}) {
   if (state.busy) return false;
   if (confirmText && !(await askConfirm(confirmText))) return false;
-  const savedSoulBefore = state.values._soul_content;
-  const draftSoulBefore = state.draft._soul_content;
+  const replacingRole = ["delete_current_pointer", "create_from_template", "clone_current_profile"].includes(actionId);
+  const pending = replacingRole ? {} : Object.fromEntries(Object.entries(state.draft).filter(([key, value]) =>
+    value !== state.values[key] && (key !== "_soul_content" || preserveSoulDraft || actionId !== "import_soul_from_source")
+  ));
   state.busy = busyLabel;
   refreshSaveState();
   try {
+    const oldRole = state.values._active_edit_id;
     const res = await apiAction(actionId, overrideValues || state.draft);
-    state.createDrawerOpen = false;
     if (actionId === "autofill_model_from_soul" && res.result) {
       state.lastAutofill = res.result;
-    } else if (actionId === "delete_current_pointer" || actionId === "create_from_template" || actionId === "clone_current_profile") {
+    } else if (replacingRole) {
       state.lastAutofill = null;
     }
-    if (res.page) hydratePage(res.page);
-    if (preserveSoulDraft && draftSoulBefore !== undefined && draftSoulBefore !== savedSoulBefore) {
-      state.draft._soul_content = draftSoulBefore;
-      renderAll();
-      refreshSaveState();
-    }
+    if (res.page) hydratePage(res.page, pending);
     const msg = (res.result && res.result.message) || res.message || "操作完成";
-    toast(msg, "ok");
+    const roleMessages = {
+      create_from_template: "角色已接入",
+      clone_current_profile: "已复制并接入角色",
+      delete_current_pointer: state.values._active_edit_id !== oldRole ? "已移除角色" : msg,
+    };
+    toast(roleMessages[actionId] || msg, "ok");
     return true;
   } catch (err) {
     toast("操作失败：" + err.message, "bad");
@@ -1168,106 +436,37 @@ function makeSubFold(summaryText, summaryRightText, fields) {
   return det;
 }
 
-function makePointerAndBindingCard() {
-  const sw = groupById("pointer_switch");
-  const bind = groupById("binding");
-  if (!sw && !bind) return null;
-
-  const card = document.createElement("section");
-  card.className = "card";
-  const curPid = String(state.draft._active_edit_id || "");
-
-  const head = document.createElement("div");
-  head.className = "card-head";
-
-  const titleWrap = document.createElement("div");
-  titleWrap.className = "card-title-wrap";
-  const h2 = document.createElement("h2");
-  h2.textContent = "角色绑定";
-  titleWrap.append(h2);
-  if (curPid) {
-    const idBadge = document.createElement("span");
-    idBadge.className = "id-badge";
-    idBadge.textContent = curPid;
-    titleWrap.append(idBadge);
-  }
-  head.append(titleWrap);
-
-  const headActions = document.createElement("div");
-  headActions.className = "head-actions";
-  const newCharField = fieldOf(sw, "_new_character_name");
-  let drawer = null;
-  if (newCharField) {
-    const toggleBtn = document.createElement("button");
-    toggleBtn.type = "button";
-    toggleBtn.className = "btn sm accent";
-    toggleBtn.textContent = state.createDrawerOpen ? "收起新建栏" : "＋ 新建 / 复制指针";
-    toggleBtn.addEventListener("click", () => {
-      state.createDrawerOpen = !state.createDrawerOpen;
-      if (drawer) drawer.hidden = !state.createDrawerOpen;
-      toggleBtn.textContent = state.createDrawerOpen ? "收起新建栏" : "＋ 新建 / 复制指针";
-    });
-    headActions.append(toggleBtn);
-  }
-
-  if (curPid && curPid !== "nanami_chiaki") {
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "btn sm danger";
-    delBtn.textContent = "移除指针";
-    delBtn.addEventListener("click", () => runAction(
-      "delete_current_pointer",
-      "正在移除指针…",
-      "确定要移除当前编辑的角色指针吗？（默认七海千秋指针受保护，不可删除；磁盘目录会保留）"
-    ));
-    headActions.append(delBtn);
-  }
-  head.append(headActions);
-  card.append(head);
-
-  if (newCharField) {
-    drawer = document.createElement("div");
-    drawer.className = "action-row";
-    drawer.hidden = !state.createDrawerOpen;
-
-    const lb = document.createElement("span");
-    lb.className = "ar-label";
-    lb.textContent = "新建目标";
-
-    const ctrl = makeInlineInput(newCharField);
-
-    const btns = document.createElement("div");
-    btns.className = "btn-group";
-    const btnNew = document.createElement("button");
-    btnNew.type = "button";
-    btnNew.className = "btn primary";
-    btnNew.textContent = "从空白模板新建";
-    btnNew.addEventListener("click", () => runAction("create_from_template", "正在新建角色…"));
-
-    const btnClone = document.createElement("button");
-    btnClone.type = "button";
-    btnClone.className = "btn";
-    btnClone.textContent = "复制当前角色";
-    btnClone.addEventListener("click", () => runAction("clone_current_profile", "正在复制角色…"));
-
-    btns.append(btnNew, btnClone);
-    drawer.append(lb, ctrl, btns);
-    card.append(drawer);
-  }
-
-  if (bind && Array.isArray(bind.fields)) {
-    const byKey = Object.fromEntries(bind.fields.map((f) => [f.key, f]));
-    const coreFields = ["pointer.character_name", "pointer.enabled"].map((k) => byKey[k]).filter(Boolean);
-    const advFields = bind.fields.filter((f) => f.key !== "pointer.character_name" && f.key !== "pointer.enabled");
-    if (coreFields.length) {
-      card.append(makeRowsList(coreFields));
+function makeBindingFold() {
+  const binding = groupById("binding");
+  if (!binding) return null;
+  const fields = binding.fields.filter((field) => field.key !== "pointer.enabled");
+  const fold = makeSubFold("高级绑定与目录", "", fields);
+  fold.id = "binding-fold";
+  const id = String(state.values._active_edit_id || "");
+  if (id) {
+    const info = document.createElement("div");
+    info.className = "action-row";
+    const identity = document.createElement("span");
+    identity.className = "bind-id";
+    const badge = document.createElement("code");
+    badge.className = "id-badge";
+    badge.textContent = id;
+    identity.append("指针 ID", badge);
+    info.append(identity);
+    if (id !== "nanami_chiaki") {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "button button--danger button--small";
+      remove.textContent = "移除该角色";
+      remove.addEventListener("click", () => runAction(
+        "delete_current_pointer", "正在移除角色…",
+        "移除当前角色的人格绑定？角色文件会保留，未保存的修改会被丢弃。"
+      ));
+      info.append(remove);
     }
-    if (advFields.length) {
-      const dirVal = String(state.draft["pointer.profile_dir"] || "");
-      card.append(makeSubFold("高级设置：角色包目录与会话隔离", dirVal, advFields));
-    }
+    fold.append(info);
   }
-  return card;
+  return fold;
 }
 
 function parseRoutes(text) {
@@ -1280,7 +479,9 @@ function makeMiniField(field) {
   wrap.className = "mini-field";
   const lb = document.createElement("label");
   lb.textContent = field.label;
-  wrap.append(lb, makeInlineInput(field));
+  const input = makeInlineInput(field);
+  lb.htmlFor = input.id = "field-" + field.key;
+  wrap.append(lb, input);
   if (field.description) {
     const hint = document.createElement("div");
     hint.className = "row-hint";
@@ -1325,7 +526,7 @@ function renderRecursivePanelInto(host) {
   } else if (job.status === "error") {
     badge.textContent = "❌ 构建失败";
   } else if (job.status === "cancelled") {
-    badge.textContent = "⏹ 已取消构建";
+    badge.textContent = "已取消构建";
   } else {
     badge.textContent = String(job.phase || ("递归第 " + (job.depth || 0) + " 层"));
   }
@@ -1343,15 +544,15 @@ function renderRecursivePanelInto(host) {
   if (job.status === "running") {
     const cancelBuildBtn = document.createElement("button");
     cancelBuildBtn.type = "button";
-    cancelBuildBtn.className = "btn danger sm";
-    cancelBuildBtn.textContent = job.cancel_requested ? "停止中…" : "⏹ 取消构建";
+    cancelBuildBtn.className = "button button--danger button--small";
+    cancelBuildBtn.textContent = job.cancel_requested ? "停止中…" : "取消构建";
     cancelBuildBtn.disabled = Boolean(job.cancel_requested);
     cancelBuildBtn.addEventListener("click", cancelAutoBuild);
     meta.append(cancelBuildBtn);
   } else {
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
-    closeBtn.className = "llm-banner-close";
+    closeBtn.className = "button button--ghost icon-button";
     closeBtn.textContent = "×";
     closeBtn.title = "关闭进度面板";
     closeBtn.addEventListener("click", () => {
@@ -1381,7 +582,7 @@ function renderRecursivePanelInto(host) {
     top.className = "bucket-top";
     const nm = document.createElement("span");
     nm.className = "bucket-name";
-    nm.textContent = BUCKET_LABELS[b] + " " + b;
+    nm.textContent = BUCKET_LABELS[b];
     const num = document.createElement("span");
     num.className = "bucket-num";
     num.textContent = c + "/" + minReq + (isFull ? " ✓" : "");
@@ -1413,272 +614,267 @@ function renderRecursivePanelInto(host) {
   host.append(panel);
 }
 
-  state.buildJob = state.buildJob || null;
-  state.asrSelectedModel = state.asrSelectedModel || "faster-whisper-small";
-  state.asrChannel = state.asrChannel || "modelscope";
-  state.asrSnap = state.asrSnap || null;
-  state.asrPollTimer = state.asrPollTimer || null;
-  state.envPollTimer = state.envPollTimer || null;
-  state.envWasRunning = false;
-  state.asrWasRunning = false;
-
-  function stopAsrPolling() {
-    if (state.asrPollTimer) {
-      window.clearTimeout(state.asrPollTimer);
-      state.asrPollTimer = null;
-    }
+function stopAsrPolling() {
+  if (state.asrPollTimer) {
+    window.clearTimeout(state.asrPollTimer);
+    state.asrPollTimer = null;
   }
+}
 
-  function renderAsrPanelInto(host) {
-    if (!host) return;
-    host.innerHTML = "";
-    const snap = state.asrSnap;
-    const models = (snap && Array.isArray(snap.models)) ? snap.models : [];
-    const channels = (snap && Array.isArray(snap.channels)) ? snap.channels : [
-      { id: "modelscope", label: "魔搭社区 ModelScope（国内高速 · 推荐）" },
-      { id: "mirror", label: "HF-Mirror 镜像 (hf-mirror.com)" },
-      { id: "official", label: "HuggingFace 官方 (huggingface.co)" },
-    ];
-    const env = (snap && snap.env) || {};
-    const cur = models.find((m) => m.id === state.asrSelectedModel) || models[0] || {
-      id: state.asrSelectedModel,
-      label: "Faster-Whisper Small（推荐 · 约 480 MB）",
-      desc: "用于自动构建流水线的 B 站无字幕音频本地语音转写。",
-      status: "missing",
-      percent: 0,
-      message: "点击「刷新状态」探测本地模型",
-      target_dir: "data/models/faster-whisper-small",
-    };
+function renderAsrPanelInto(host) {
+  if (!host) return;
+  host.innerHTML = "";
+  const snap = state.asrSnap;
+  const models = (snap && Array.isArray(snap.models)) ? snap.models : [];
+  const channels = (snap && Array.isArray(snap.channels)) ? snap.channels : [
+    { id: "modelscope", label: "魔搭社区 ModelScope（国内高速 · 推荐）" },
+    { id: "mirror", label: "HF-Mirror 镜像 (hf-mirror.com)" },
+    { id: "official", label: "HuggingFace 官方 (huggingface.co)" },
+  ];
+  const env = (snap && snap.env) || {};
+  const cur = models.find((m) => m.id === state.asrSelectedModel) || models[0] || {
+    id: state.asrSelectedModel,
+    label: "Faster-Whisper Small（推荐 · 约 480 MB）",
+    desc: "用于自动构建流水线的 B 站无字幕音频本地语音转写。",
+    status: "missing",
+    percent: 0,
+    message: "点击「刷新状态」探测本地模型",
+    target_dir: "data/models/faster-whisper-small",
+  };
 
-    const box = document.createElement("div");
-    box.className = "asr-dl-box";
+  const box = document.createElement("div");
+  box.className = "asr-dl-box";
 
-    const head = document.createElement("div");
-    head.className = "asr-dl-head";
-    const title = document.createElement("span");
-    title.className = "asr-dl-title";
-    title.textContent = "📥 流水线 ASR 模型下载通道（无字幕 B 站视频本地语音识别）";
-    const badge = document.createElement("span");
+  const head = document.createElement("div");
+  head.className = "asr-dl-head";
+  const title = document.createElement("span");
+  title.className = "asr-dl-title";
+  title.textContent = "语音识别模型（ASR）";
+  const badge = document.createElement("span");
+  if (cur.status === "running") {
+    badge.className = "asr-badge warn";
+    badge.textContent = "下载中 " + (cur.percent || 0) + "%";
+  } else if (env.whisper_ready || env.funasr_ready) {
+    badge.className = "asr-badge ok";
+    badge.textContent = env.whisper_ready ? "本地 Faster-Whisper 已就绪" : "本地 FunASR 已就绪";
+  } else {
+    badge.className = "asr-badge warn";
+    badge.textContent = "尚未检测到本地 ASR 模型";
+  }
+  head.append(title, badge);
+  box.append(head);
+
+  const ctrl = document.createElement("div");
+  ctrl.className = "asr-dl-controls";
+
+  const selModel = document.createElement("select");
+  selModel.setAttribute("aria-label", "语音识别模型");
+  (models.length ? models : [cur]).forEach((m) => {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    const mark = m.ready ? "✓ " : (m.status === "running" ? "⏳ " : "");
+    opt.textContent = mark + (m.label || m.id);
+    if (m.id === state.asrSelectedModel) opt.selected = true;
+    selModel.append(opt);
+  });
+  selModel.addEventListener("change", () => {
+    state.asrSelectedModel = selModel.value;
+    renderAsrPanelInto(host);
+    refreshEnvStatus();
+  });
+
+  const selCh = document.createElement("select");
+  selCh.setAttribute("aria-label", "下载通道");
+  channels.forEach((ch) => {
+    const opt = document.createElement("option");
+    opt.value = ch.id;
+    opt.textContent = ch.label;
+    if (ch.id === state.asrChannel) opt.selected = true;
+    selCh.append(opt);
+  });
+  selCh.addEventListener("change", () => {
+    state.asrChannel = selCh.value;
+  });
+
+  const btnDl = document.createElement("button");
+  btnDl.type = "button";
+  btnDl.className = cur.status === "running" ? "button button--danger button--small" : "button button--primary button--small";
+  btnDl.disabled = cur.status !== "running" && cur.ready === true;
+  btnDl.textContent = cur.status === "running" ? "取消下载" : (cur.ready ? "已就绪" : "下载模型");
+  btnDl.addEventListener("click", () => {
     if (cur.status === "running") {
-      badge.className = "asr-badge warn";
-      badge.textContent = "下载中 " + (cur.percent || 0) + "%";
-    } else if (env.whisper_ready || env.funasr_ready) {
-      badge.className = "asr-badge ok";
-      badge.textContent = env.whisper_ready ? "✓ 本地 Faster-Whisper 已就绪" : "✓ 本地 FunASR 已就绪";
+      cancelAsrModelDownload(cur.id);
     } else {
-      badge.className = "asr-badge warn";
-      badge.textContent = "⚠ 尚未检测到本地 ASR 模型";
+      startAsrModelDownload();
     }
-    head.append(title, badge);
-    box.append(head);
+  });
 
-    const ctrl = document.createElement("div");
-    ctrl.className = "asr-dl-controls";
+  const btnRef = document.createElement("button");
+  btnRef.type = "button";
+  btnRef.className = "button button--ghost button--small";
+  btnRef.textContent = "刷新";
+  btnRef.addEventListener("click", refreshAsrModelStatus);
 
-    const selModel = document.createElement("select");
-    (models.length ? models : [cur]).forEach((m) => {
-      const opt = document.createElement("option");
-      opt.value = m.id;
-      const mark = m.ready ? "✓ " : (m.status === "running" ? "⏳ " : "⬇ ");
-      opt.textContent = mark + (m.label || m.id);
-      if (m.id === state.asrSelectedModel) opt.selected = true;
-      selModel.append(opt);
-    });
-    selModel.addEventListener("change", () => {
-      state.asrSelectedModel = selModel.value;
-      renderAsrPanelInto(host);
-      refreshEnvStatus();
-    });
+  ctrl.append(selModel, selCh, btnDl, btnRef);
+  box.append(ctrl);
 
-    const selCh = document.createElement("select");
-    channels.forEach((ch) => {
-      const opt = document.createElement("option");
-      opt.value = ch.id;
-      opt.textContent = ch.label;
-      if (ch.id === state.asrChannel) opt.selected = true;
-      selCh.append(opt);
-    });
-    selCh.addEventListener("change", () => {
-      state.asrChannel = selCh.value;
-    });
+  const bar = document.createElement("div");
+  bar.className = "asr-dl-bar";
+  const fill = document.createElement("div");
+  fill.className = "asr-dl-fill" + (cur.ready ? " ok" : "");
+  fill.style.width = Math.max(0, Math.min(100, Number(cur.percent || 0))) + "%";
+  bar.append(fill);
+  box.append(bar);
 
-    const btnDl = document.createElement("button");
-    btnDl.type = "button";
-    btnDl.className = cur.status === "running" ? "btn danger sm" : "btn primary sm";
-    btnDl.disabled = cur.status !== "running" && cur.ready === true;
-    btnDl.textContent = cur.status === "running" ? "✕ 取消下载" : (cur.ready ? "✓ 已就绪" : "⬇ 下载模型");
-    btnDl.addEventListener("click", () => {
-      if (cur.status === "running") {
-        cancelAsrModelDownload(cur.id);
-      } else {
-        startAsrModelDownload();
-      }
-    });
-
-    const btnRef = document.createElement("button");
-    btnRef.type = "button";
-    btnRef.className = "btn ghost sm";
-    btnRef.textContent = "🔄 刷新";
-    btnRef.addEventListener("click", refreshAsrModelStatus);
-
-    ctrl.append(selModel, selCh, btnDl, btnRef);
-    box.append(ctrl);
-
-    const bar = document.createElement("div");
-    bar.className = "asr-dl-bar";
-    const fill = document.createElement("div");
-    fill.className = "asr-dl-fill" + (cur.ready ? " ok" : "");
-    fill.style.width = Math.max(0, Math.min(100, Number(cur.percent || 0))) + "%";
-    bar.append(fill);
-    box.append(bar);
-
-    const meta = document.createElement("div");
-    meta.className = "asr-dl-meta";
-    meta.textContent = (cur.message || "") + " ｜ 存放目录：" + (cur.target_dir || "data/models/" + cur.id);
-    if (cur.error) {
-      meta.style.color = "var(--red)";
-    }
-    box.append(meta);
-
-    const localRow = document.createElement("div");
-    localRow.className = "asr-local-row";
-    const localInput = document.createElement("input");
-    localInput.type = "text";
-    localInput.placeholder = "添加本机已有 ASR 模型目录或 model.bin 路径（如 D:\\Models\\faster-whisper-medium）";
-    localInput.value = String(state.asrLocalPathDraft || "");
-    localInput.addEventListener("input", () => {
-      state.asrLocalPathDraft = localInput.value;
-    });
-    const btnAddLocal = document.createElement("button");
-    btnAddLocal.type = "button";
-    btnAddLocal.className = "btn ghost sm";
-    btnAddLocal.textContent = "➕ 添加本地 ASR 模型";
-    btnAddLocal.addEventListener("click", () => addLocalAsrModel(localInput.value));
-    localRow.append(localInput, btnAddLocal);
-    box.append(localRow);
-
-    const localList = (snap && Array.isArray(snap.local_models)) ? snap.local_models : [];
-    if (localList.length) {
-      const chips = document.createElement("div");
-      chips.className = "asr-local-list";
-      localList.forEach((lm) => {
-        const chip = document.createElement("span");
-        chip.className = "asr-local-chip";
-        const lbl = document.createElement("span");
-        lbl.textContent = (lm.exists ? "✓ " : "⚠ ") + "[" + String(lm.kind || "asr").toUpperCase() + "] " + lm.name;
-        lbl.title = lm.path;
-        const rm = document.createElement("button");
-        rm.type = "button";
-        rm.textContent = "×";
-        rm.title = "移除此本地模型挂载（不删除磁盘文件）";
-        rm.addEventListener("click", () => removeLocalAsrModel(lm.path));
-        chip.append(lbl, rm);
-        chips.append(chip);
-      });
-      box.append(chips);
-    }
-    host.append(box);
+  const meta = document.createElement("div");
+  meta.className = "asr-dl-meta";
+  meta.textContent = (cur.message || "") + " ｜ 存放目录：" + (cur.target_dir || "data/models/" + cur.id);
+  if (cur.error) {
+    meta.style.color = "var(--red)";
   }
+  box.append(meta);
 
-  async function cancelAsrModelDownload(modelId) {
-    try {
-      const res = await apiAction("cancel_asr_download", {
-        model_id: modelId || state.asrSelectedModel || "",
-      });
-      const r = (res && res.result) || res || {};
-      if (r.snapshot) state.asrSnap = r.snapshot;
+  const localRow = document.createElement("div");
+  localRow.className = "asr-local-row";
+  const localInput = document.createElement("input");
+  localInput.type = "text";
+  localInput.setAttribute("aria-label", "本地模型路径");
+  localInput.placeholder = "添加本机已有 ASR 模型目录或 model.bin 路径（如 D:\\Models\\faster-whisper-medium）";
+  localInput.value = String(state.asrLocalPathDraft || "");
+  localInput.addEventListener("input", () => {
+    state.asrLocalPathDraft = localInput.value;
+  });
+  const btnAddLocal = document.createElement("button");
+  btnAddLocal.type = "button";
+  btnAddLocal.className = "button button--ghost button--small";
+  btnAddLocal.textContent = "添加本地 ASR 模型";
+  btnAddLocal.addEventListener("click", () => addLocalAsrModel(localInput.value));
+  localRow.append(localInput, btnAddLocal);
+  box.append(localRow);
+
+  const localList = (snap && Array.isArray(snap.local_models)) ? snap.local_models : [];
+  if (localList.length) {
+    const chips = document.createElement("div");
+    chips.className = "asr-local-list";
+    localList.forEach((lm) => {
+      const chip = document.createElement("span");
+      chip.className = "asr-local-chip";
+      const lbl = document.createElement("span");
+      lbl.textContent = (lm.exists ? "" : "路径失效 · ") + "[" + String(lm.kind || "asr").toUpperCase() + "] " + lm.name;
+      lbl.title = lm.path;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "button button--ghost icon-button";
+      rm.textContent = "×";
+      rm.title = "移除此本地模型挂载（不删除磁盘文件）";
+      rm.addEventListener("click", () => removeLocalAsrModel(lm.path));
+      chip.append(lbl, rm);
+      chips.append(chip);
+    });
+    box.append(chips);
+  }
+  host.append(box);
+}
+
+async function cancelAsrModelDownload(modelId) {
+  try {
+    const res = await apiAction("cancel_asr_download", {
+      model_id: modelId || state.asrSelectedModel || "",
+    });
+    const r = (res && res.result) || res || {};
+    if (r.snapshot) state.asrSnap = r.snapshot;
+    renderAsrPanelInto(el("asr-panel-host"));
+    toast(r.message || "已取消下载", "ok");
+  } catch (err) {
+    toast("取消下载失败：" + err.message, "bad");
+  }
+}
+
+async function addLocalAsrModel(localPath) {
+  const p = String(localPath || "").trim();
+  if (!p) {
+    toast("请先填写本地 ASR 模型目录或 model.bin 路径", "bad");
+    return;
+  }
+  try {
+    const res = await apiAction("add_local_asr_model", { local_path: p });
+    const r = (res && res.result) || res || {};
+    state.asrLocalPathDraft = "";
+    if (r.snapshot) state.asrSnap = r.snapshot;
+    renderAsrPanelInto(el("asr-panel-host"));
+    refreshEnvStatus();
+    toast(r.message || "已添加本地 ASR 模型", "ok");
+  } catch (err) {
+    toast("添加本地模型失败：" + err.message, "bad");
+  }
+}
+
+async function removeLocalAsrModel(localPath) {
+  try {
+    const res = await apiAction("remove_local_asr_model", { local_path: localPath });
+    const r = (res && res.result) || res || {};
+    if (r.snapshot) state.asrSnap = r.snapshot;
+    renderAsrPanelInto(el("asr-panel-host"));
+    refreshEnvStatus();
+    toast(r.message || "已移除本地模型挂载", "ok");
+  } catch (err) {
+    toast("移除失败：" + err.message, "bad");
+  }
+}
+
+async function cancelAutoBuild() {
+  const job = state.buildJob;
+  if (!job || job.status !== "running") return;
+  try {
+    job.cancel_requested = true;
+    renderRecursivePanelInto(el("recursive-panel-host"));
+    const res = await apiAction("auto_build_cancel", { job_id: job.job_id || "" });
+    const r = (res && res.result) || res || {};
+    toast(r.message || "已请求取消全自动构建", "ok");
+  } catch (err) {
+    toast("取消构建失败：" + err.message, "bad");
+  }
+}
+
+async function refreshAsrModelStatus() {
+  stopAsrPolling();
+  try {
+    const res = await apiAction("asr_model_status", {});
+    const snap = (res && res.result) || res || {};
+    if (snap && Array.isArray(snap.models)) {
+      state.asrSnap = snap;
       renderAsrPanelInto(el("asr-panel-host"));
-      toast(r.message || "已取消下载", "ok");
-    } catch (err) {
-      toast("取消下载失败：" + err.message, "bad");
-    }
-  }
-
-  async function addLocalAsrModel(localPath) {
-    const p = String(localPath || "").trim();
-    if (!p) {
-      toast("请先填写本地 ASR 模型目录或 model.bin 路径", "bad");
-      return;
-    }
-    try {
-      const res = await apiAction("add_local_asr_model", { local_path: p });
-      const r = (res && res.result) || res || {};
-      state.asrLocalPathDraft = "";
-      if (r.snapshot) state.asrSnap = r.snapshot;
-      renderAsrPanelInto(el("asr-panel-host"));
-      refreshEnvStatus();
-      toast(r.message || "已添加本地 ASR 模型", "ok");
-    } catch (err) {
-      toast("添加本地模型失败：" + err.message, "bad");
-    }
-  }
-
-  async function removeLocalAsrModel(localPath) {
-    try {
-      const res = await apiAction("remove_local_asr_model", { local_path: localPath });
-      const r = (res && res.result) || res || {};
-      if (r.snapshot) state.asrSnap = r.snapshot;
-      renderAsrPanelInto(el("asr-panel-host"));
-      refreshEnvStatus();
-      toast(r.message || "已移除本地模型挂载", "ok");
-    } catch (err) {
-      toast("移除失败：" + err.message, "bad");
-    }
-  }
-
-  async function cancelAutoBuild() {
-    const job = state.buildJob;
-    if (!job || job.status !== "running") return;
-    try {
-      job.cancel_requested = true;
-      renderRecursivePanelInto(el("recursive-panel-host"));
-      const res = await apiAction("auto_build_cancel", { job_id: job.job_id || "" });
-      const r = (res && res.result) || res || {};
-      toast(r.message || "已请求取消全自动构建", "ok");
-    } catch (err) {
-      toast("取消构建失败：" + err.message, "bad");
-    }
-  }
-
-  async function refreshAsrModelStatus() {
-    stopAsrPolling();
-    try {
-      const res = await apiAction("asr_model_status", {});
-      const snap = (res && res.result) || res || {};
-      if (snap && Array.isArray(snap.models)) {
-        state.asrSnap = snap;
-        renderAsrPanelInto(el("asr-panel-host"));
-        if (snap.any_running) {
-          state.asrWasRunning = true;
-          state.asrPollTimer = window.setTimeout(refreshAsrModelStatus, 1000);
-        } else if (state.asrWasRunning) {
-          state.asrWasRunning = false;
-          refreshEnvStatus();
-        }
-      }
-    } catch {}
-  }
-
-  async function startAsrModelDownload() {
-    try {
-      const res = await apiAction("download_asr_model", {
-        model_id: state.asrSelectedModel || "faster-whisper-small",
-        channel: state.asrChannel || "modelscope",
-      });
-      const r = (res && res.result) || res || {};
-      if (r.snapshot) state.asrSnap = r.snapshot;
-      renderAsrPanelInto(el("asr-panel-host"));
-      toast(r.message || "已开始下载模型", "ok");
-      if ((r.snapshot && r.snapshot.any_running) || r.started) {
+      if (snap.any_running) {
         state.asrWasRunning = true;
-        stopAsrPolling();
-        state.asrPollTimer = window.setTimeout(refreshAsrModelStatus, 900);
+        state.asrPollTimer = window.setTimeout(refreshAsrModelStatus, 1000);
+      } else if (state.asrWasRunning) {
+        state.asrWasRunning = false;
         refreshEnvStatus();
       }
-    } catch (err) {
-      toast("启动模型下载失败：" + err.message, "bad");
     }
+  } catch {}
+}
+
+async function startAsrModelDownload() {
+  try {
+    const res = await apiAction("download_asr_model", {
+      model_id: state.asrSelectedModel || "faster-whisper-small",
+      channel: state.asrChannel || "modelscope",
+    });
+    const r = (res && res.result) || res || {};
+    if (r.snapshot) state.asrSnap = r.snapshot;
+    renderAsrPanelInto(el("asr-panel-host"));
+    toast(r.message || "已开始下载模型", "ok");
+    if ((r.snapshot && r.snapshot.any_running) || r.started) {
+      state.asrWasRunning = true;
+      stopAsrPolling();
+      state.asrPollTimer = window.setTimeout(refreshAsrModelStatus, 900);
+      refreshEnvStatus();
+    }
+  } catch (err) {
+    toast("启动模型下载失败：" + err.message, "bad");
   }
+}
 
 function stopBuildPolling() {
   if (state.buildPollTimer) {
@@ -1706,7 +902,7 @@ async function pollAutoBuildProgress() {
         try {
           const detail = await apiGet();
           const page = ((detail && detail.pages) || []).find((p) => p.id === PAGE);
-          if (page) hydratePage(page);
+          if (page) hydratePage(page, pendingBuildDraft(page));
         } catch {}
         refreshSaveState();
         toast(snap.current_item || "全自动递归构建完成", "ok");
@@ -1748,11 +944,14 @@ function stopEnvPolling() {
 
 async function refreshEnvStatus() {
   stopEnvPolling();
+  const request = (state.envRequest || 0) + 1;
+  state.envRequest = request;
   try {
     const res = await apiAction("env_status", {
       model_id: state.asrSelectedModel || "faster-whisper-small",
     });
     const rep = (res && res.result) || res || {};
+    if (request !== state.envRequest) return res;
     renderEnvBanner(rep);
     if (rep.any_running) {
       state.envWasRunning = true;
@@ -1766,101 +965,111 @@ async function refreshEnvStatus() {
     }
     return res;
   } catch (err) {
+    if (request !== state.envRequest) return null;
+    const chip = el("env-chip");
+    chip.hidden = false;
+    chip.className = "button button--small env-chip is-issue";
+    el("env-dot").className = "dot bad";
+    el("env-text").textContent = "环境检查失败";
+    if (state.envWasRunning) state.envPollTimer = window.setTimeout(refreshEnvStatus, 1000);
+    if (!state.envReport) renderEnvBanner(null, err.message);
     return null;
   }
 }
 
-function renderEnvBanner(rep) {
+function renderEnvBanner(rep, error = "") {
   const host = el("env-setup-host");
-  if (!host || !rep) return;
-  host.hidden = false;
-  host.innerHTML = "";
+  const checks = rep?.checks || [];
+  const missing = checks.find((check) => !check.ok && ["ffmpeg", "asr_runtime", "asr_model"].includes(check.id));
+  const issue = { ffmpeg: "缺少 FFmpeg", asr_runtime: "缺少 ASR 引擎", asr_model: "缺少语音模型" };
+  const chipText = error ? "环境检查失败" : rep.any_running ? "正在配置环境" : rep.overall_ready ? "环境就绪" : issue[missing?.id] || "环境待配置";
+  const chip = el("env-chip");
+  const showChip = Boolean(error || rep?.any_running || !rep?.overall_ready);
+  chip.hidden = !showChip;
+  chip.className = "button button--small env-chip" + (error || missing?.level === "bad" ? " is-issue" : showChip ? " is-warn" : "");
+  el("env-text").textContent = chipText;
+  el("env-dot").className = "dot " + (error ? "bad" : rep.any_running ? "warn" : rep.overall_ready ? "on" : missing?.level === "bad" ? "bad" : "warn");
+  if (rep) state.envReport = rep;
 
+  const title = document.createElement("h2");
+  title.textContent = "环境诊断";
   const banner = document.createElement("div");
-  banner.className = "setup-banner" + (rep.overall_ready ? " ready" : "");
-
-  const main = document.createElement("div");
-  main.className = "sb-main";
-  const title = document.createElement("div");
-  title.className = "sb-title";
-  const desc = document.createElement("div");
-  desc.className = "sb-desc";
-
-  const gsvNote = (rep.gsv && rep.gsv.summary) ? (" " + rep.gsv.summary + "。") : "";
-  if (rep.overall_ready) {
-    title.textContent = "ASR 与建模环境已全部就绪";
-    desc.textContent = "FFmpeg、Faster-Whisper 推理引擎与本地语音模型均已到位，可直接进行无字幕 B 站视频音轨转写与一键构建。" + gsvNote;
-  } else if (rep.any_running) {
-    title.textContent = "正在一键配置 ASR 与建模环境…";
-    desc.textContent = rep.running_message || "正在通过 ModelScope 国内高速通道拉取并部署所需组件，完成后将自动刷新就绪状态。";
-  } else {
-    const sizeText = Number(rep.missing_bytes) > 0 ? ("（约 " + fmtEnvBytes(rep.missing_bytes) + "）") : "";
-    const missingText = Array.isArray(rep.missing_labels) && rep.missing_labels.length
-      ? rep.missing_labels.join("、")
-      : "必需组件";
-    title.textContent = "零基础一键配置建模与语音识别环境";
-    desc.textContent = "检测到尚缺 " + (rep.missing_count || 1) + " 项" + sizeText + "：" + missingText +
-      "。点击右侧按钮将自动保留已有组件与 GSV 目录资产，并统一通过 ModelScope 魔搭国内高速通道补齐剩余项。" + gsvNote;
+  banner.className = "setup-banner";
+  const summary = document.createElement("div");
+  summary.className = "sb-main";
+  const status = document.createElement("div");
+  status.className = "sb-title";
+  status.textContent = chipText;
+  summary.append(status);
+  if (error || rep.any_running || !rep.overall_ready) {
+    const desc = document.createElement("p");
+    desc.className = "sb-desc";
+    const size = rep?.missing_bytes ? "（约 " + fmtEnvBytes(rep.missing_bytes) + "）" : "";
+    desc.textContent = error || rep.running_message || (rep.missing_labels || []).join("、") + size;
+    if (desc.textContent) summary.append(desc);
   }
-  main.append(title, desc);
-
-  if (rep.any_running) {
-    const progWrap = document.createElement("div");
-    progWrap.className = "sb-progress";
-    const bar = document.createElement("div");
-    bar.className = "asr-dl-bar";
-    const fill = document.createElement("div");
-    fill.className = "asr-dl-fill";
-    fill.style.width = Math.max(4, Math.min(100, Number(rep.running_percent || 0))) + "%";
-    bar.append(fill);
-    progWrap.append(bar);
-    main.append(progWrap);
+  if (rep?.any_running) {
+    const progress = document.createElement("progress");
+    progress.className = "env-progress";
+    progress.max = 100;
+    progress.value = Math.max(0, Math.min(100, Number(rep.running_percent || 0)));
+    progress.setAttribute("aria-label", "环境配置进度");
+    summary.append(progress);
   }
 
   const actions = document.createElement("div");
   actions.className = "sb-actions";
-  if (!rep.overall_ready) {
-    const setupBtn = document.createElement("button");
-    setupBtn.type = "button";
-    setupBtn.className = "btn primary sm";
-    setupBtn.disabled = Boolean(rep.any_running);
-    setupBtn.textContent = rep.any_running ? "一键配置进行中…" : "🚀 一键配置环境与模型";
-    setupBtn.addEventListener("click", () => startOneClickEnvSetup(setupBtn));
-    actions.append(setupBtn);
+  function actionButton(label, handler, primary = false) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button button--small" + (primary ? " button--primary" : "");
+    button.textContent = label;
+    button.addEventListener("click", () => handler(button));
+    return button;
   }
-  const again = document.createElement("button");
-  again.type = "button";
-  again.className = "btn sm";
-  again.textContent = "🔄 重新检查";
-  again.addEventListener("click", () => {
+  if (rep && !rep.overall_ready && !rep.any_running) {
+    actions.append(actionButton("一键配置环境与模型", startOneClickEnvSetup, true));
+  }
+  actions.append(actionButton("重新检查", () => {
     refreshEnvStatus();
     refreshAsrModelStatus();
-  });
-  actions.append(again);
-
-  banner.append(main, actions);
-  host.append(banner);
-
-  const checks = Array.isArray(rep.checks) ? rep.checks : [];
-  if (checks.length) {
-    const grid = document.createElement("div");
-    grid.className = "probe-grid";
-    checks.forEach((it) => {
-      const card = document.createElement("div");
-      card.className = "probe-item";
-      const k = document.createElement("div");
-      k.className = "k";
-      k.textContent = it.title || it.id;
-      const v = document.createElement("div");
-      const cls = it.level === "ok" ? "ok" : (it.level === "bad" ? "err" : "warn");
-      v.className = "v " + cls;
-      v.textContent = it.detail || (it.ok ? "已就绪" : "未就绪");
-      v.title = v.textContent;
-      card.append(k, v);
-      grid.append(card);
-    });
-    host.append(grid);
+  }));
+  banner.append(summary, actions);
+  const list = document.createElement("div");
+  list.className = "probe-grid";
+  const installers = {
+    ffmpeg: ["安装 FFmpeg", "install_ffmpeg", "ffmpeg_status"],
+    asr_runtime: ["安装 ASR 引擎", "install_asr_runtime", "asr_runtime_status"],
+  };
+  for (const check of checks) {
+    const row = document.createElement("div");
+    row.className = "probe-item";
+    const label = document.createElement("span");
+    label.className = "k";
+    label.textContent = check.title || check.id;
+    const detail = document.createElement("span");
+    detail.className = "v " + (check.level === "ok" ? "ok" : check.level === "bad" ? "err" : "warn");
+    detail.textContent = check.detail || (check.ok ? "已就绪" : "未就绪");
+    row.append(label, detail);
+    if (!check.ok && !rep.any_running && installers[check.id]) {
+      const [name, action, statusAction] = installers[check.id];
+      row.append(actionButton(name, async (button) => {
+        button.disabled = true;
+        try {
+          const response = await apiAction(action, {});
+          toast(response.result?.message || response.message || "已启动安装", "ok");
+          await apiAction(statusAction, {});
+          state.envWasRunning = true;
+          refreshEnvStatus();
+        } catch (err) {
+          toast("安装失败：" + err.message, "bad");
+          button.disabled = false;
+        }
+      }));
+    }
+    list.append(row);
   }
+  host.replaceChildren(title, banner, list);
 }
 
 async function startOneClickEnvSetup(btn) {
@@ -1879,9 +1088,10 @@ async function startOneClickEnvSetup(btn) {
       renderAsrPanelInto(el("asr-panel-host"));
     }
     if (r.report) {
+      state.envRequest = (state.envRequest || 0) + 1;
       renderEnvBanner(r.report);
     }
-    toast(r.message || "已启动一键配置", r.kind === "info" ? "ok" : "ok");
+    toast(r.message || "已启动一键配置", "ok");
     if ((r.report && r.report.any_running) || (r.started && r.started.length)) {
       state.envWasRunning = true;
       stopEnvPolling();
@@ -1892,15 +1102,23 @@ async function startOneClickEnvSetup(btn) {
   } catch (err) {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "🚀 一键配置环境与模型";
+      btn.textContent = "一键配置环境与模型";
     }
     toast("启动一键配置失败：" + err.message, "bad");
   }
 }
 
+function pendingBuildDraft(page) {
+  if (page.values?._active_edit_id !== state.values._active_edit_id) return {};
+  return Object.fromEntries(Object.entries(state.draft).filter(([key, value]) =>
+    key !== "_soul_content" && value !== state.values[key]
+  ));
+}
+
 async function startAutoBuildAndPoll() {
   if (state.busy) { toast("上一个操作还没结束：" + state.busy, "bad"); return; }
-  if (!(await askConfirm("将按角色名联网检索百科资料与 B 站动画切片（无字幕时自动下载音轨跑本地 ASR），通过递归深挖按 6 桶配额鉴真填满 corpus.tsv，并生成 soul.md、守卫规则与心理/社会学模型。确定开始吗？"))) {
+  const soulNotice = state.draft._soul_content !== state.values._soul_content ? "\n本次构建会替换未保存的人格壳正文。" : "";
+  if (!(await askConfirm("将联网检索资料和台词，补齐 6 类语料并生成 soul.md、守卫规则及心理和社会学模型。确定开始吗？" + soulNotice))) {
     return;
   }
   state.busy = "递归采集中…";
@@ -1934,7 +1152,7 @@ async function startAutoBuildAndPoll() {
       return;
     }
     state.busy = "";
-    if (res.page) hydratePage(res.page);
+    if (res.page) hydratePage(res.page, pendingBuildDraft(res.page));
     refreshSaveState();
     toast(r.message || "操作完成", "ok");
   } catch (err) {
@@ -1954,15 +1172,15 @@ function makeCorpusCard() {
   const head = document.createElement("div");
   head.className = "card-head";
   const h2 = document.createElement("h2");
-  h2.textContent = "① 角色全自动建模与专属语料库";
+  h2.textContent = "自动建模";
   head.append(h2);
 
   const headActions = document.createElement("div");
   headActions.className = "head-actions";
   const btnAutoAll = document.createElement("button");
   btnAutoAll.type = "button";
-  btnAutoAll.className = "btn primary sm";
-  btnAutoAll.textContent = "🚀 一键全自动构建角色";
+  btnAutoAll.className = "button button--primary button--small";
+  btnAutoAll.textContent = "一键构建角色";
   btnAutoAll.title = "爬资料 + B站动画切片ASR递归填满6桶 + 自动生成人格壳与心理模型";
   btnAutoAll.addEventListener("click", startAutoBuildAndPoll);
   headActions.append(btnAutoAll);
@@ -1980,13 +1198,25 @@ function makeCorpusCard() {
     statusBox.className = "corpus-status-line";
     const meta = document.createElement("span");
     meta.className = "corpus-status-meta";
-    meta.textContent = statusField.description || "当前语料状态";
+    meta.textContent = "当前语料";
     const val = document.createElement("span");
     val.className = "corpus-status-val";
     val.id = "corpus-status-live";
-    val.textContent = String(state.draft._corpus_status ?? statusField.defaultValue ?? "");
+    const corpusStatus = String(state.draft._corpus_status ?? statusField.defaultValue ?? "");
+    val.textContent = corpusStatus.replace(/（共 (\d+) 条：[^）]+）$/, "（共 $1 条）");
     statusBox.append(meta, val);
     card.append(statusBox);
+    const counts = Object.fromEntries([...corpusStatus.matchAll(/([a-z_]+):(\d+)/g)].map((match) => [match[1], match[2]]));
+    const buckets = document.createElement("div");
+    buckets.className = "status-grid corpus-buckets";
+    buckets.setAttribute("aria-label", "六类语料");
+    for (const [key, name] of Object.entries(BUCKET_LABELS)) {
+      const bucket = document.createElement("span");
+      bucket.className = "pill";
+      bucket.textContent = name + " " + (counts[key] || "0");
+      buckets.append(bucket);
+    }
+    card.append(buckets);
   }
 
   const recHost = document.createElement("div");
@@ -2015,6 +1245,7 @@ function makeCorpusCard() {
 
   const det = document.createElement("details");
   det.className = "sub-fold";
+  det.id = "manual-corpus-fold";
   const sum = document.createElement("summary");
   const left = document.createElement("span");
   left.className = "fold-left";
@@ -2077,14 +1308,14 @@ function makeCorpusCard() {
   btns.className = "btn-group";
   const btnUpload = document.createElement("button");
   btnUpload.type = "button";
-  btnUpload.className = "btn accent";
-  btnUpload.textContent = "📂 上传语料文件";
+  btnUpload.className = "button";
+  btnUpload.textContent = "上传语料文件";
   btnUpload.addEventListener("click", () => fileInput.click());
 
   const btnBuild = document.createElement("button");
   btnBuild.type = "button";
-  btnBuild.className = "btn primary";
-  btnBuild.textContent = "📚 由 LLM 整理对话资料为角色语料库";
+  btnBuild.className = "button button--primary";
+  btnBuild.textContent = "由 LLM 整理对话资料为角色语料库";
   btnBuild.addEventListener("click", () => runAction(
     "build_corpus_from_text",
     "正在请 LLM 整理语料库…",
@@ -2113,79 +1344,61 @@ function makeSoulEditorCard() {
   const head = document.createElement("div");
   head.className = "card-head";
   const h2 = document.createElement("h2");
-  h2.textContent = "② 人格壳正文（soul.md）";
+  h2.textContent = "人格壳正文";
   head.append(h2);
 
-  const stats = document.createElement("div");
-  stats.className = "soul-stats";
-  head.append(stats);
-  card.append(head);
+  const actions = document.createElement("div");
+  actions.className = "head-actions";
+  const autofill = document.createElement("button");
+  autofill.type = "button";
+  autofill.className = "button button--small button--primary";
+  autofill.textContent = "LLM 推填参数";
+  autofill.addEventListener("click", () => runAction(
+    "autofill_model_from_soul", "正在请 LLM 推填模型…",
+    "使用当前编辑器中的人格壳推填 L1–L8 心理模型、能力域及敏感点？",
+    null, { preserveSoulDraft: true }
+  ));
+  actions.append(autofill);
 
   const importField = fieldOf(ed, "_soul_import_source");
   if (importField) {
-    const bar = document.createElement("div");
-    bar.className = "action-row";
-
-    const lb = document.createElement("span");
-    lb.className = "ar-label";
-    lb.textContent = "角色包导入";
-
-    const sel = makeInlineInput(importField);
-
-    const btns = document.createElement("div");
-    btns.className = "btn-group";
-    const btnImport = document.createElement("button");
-    btnImport.type = "button";
-    btnImport.className = "btn accent";
-    btnImport.textContent = "从选定角色包导入人格壳";
-    btnImport.addEventListener("click", () => runAction(
-      "import_soul_from_source",
-      "正在导入人格壳…",
-      "将使用所选来源替换当前角色的「人格壳正文（soul.md）」（保留场景路由结构），确定继续吗？"
-    ));
-
-    const btnAutofill = document.createElement("button");
-    btnAutofill.type = "button";
-    btnAutofill.className = "btn primary";
-    btnAutofill.textContent = "✨ LLM 推填人格模型";
-    btnAutofill.addEventListener("click", () => runAction(
-      "autofill_model_from_soul",
-      "正在请 LLM 推填模型…",
-      "将由宿主大模型阅读当前「人格壳正文（soul.md）」并推填：\n• L1–L8 共 44 项心理/动力学/依恋/社会动机参数\n• 优势能力域、评价敏感点与触发词\n\n不会改动 soul.md 原文。确定继续吗？",
-      null,
-      { preserveSoulDraft: true }
-    ));
-
-    btns.append(btnImport, btnAutofill);
-    bar.append(lb, sel, btns);
-    card.append(bar);
-  } else {
-    const bar = document.createElement("div");
-    bar.className = "action-row";
-    const lb = document.createElement("span");
-    lb.className = "ar-label";
-    lb.textContent = "智能建模";
-    const spacer = document.createElement("span");
-    spacer.style.fontSize = "12px";
-    spacer.style.color = "var(--muted)";
-    spacer.textContent = "让大模型按当前人格壳正文自动推算并写入 L1–L8 心理与动力学模型参数";
-    const btns = document.createElement("div");
-    btns.className = "btn-group";
-    const btnAutofill = document.createElement("button");
-    btnAutofill.type = "button";
-    btnAutofill.className = "btn primary";
-    btnAutofill.textContent = "✨ LLM 推填人格模型";
-    btnAutofill.addEventListener("click", () => runAction(
-      "autofill_model_from_soul",
-      "正在请 LLM 推填模型…",
-      "将由宿主大模型分析当前「人格壳正文（soul.md）」并自动填充 L1–L8 心理参数、能力域与敏感点（不会改动 soul.md 原文），确定继续吗？",
-      null,
-      { preserveSoulDraft: true }
-    ));
-    btns.append(btnAutofill);
-    bar.append(lb, spacer, btns);
-    card.append(bar);
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.className = "button button--small";
+    importBtn.textContent = "从角色包导入…";
+    importBtn.addEventListener("click", async () => {
+      if (state.busy) return;
+      const content = document.createElement("div");
+      content.className = "onboarding-form";
+      const label = document.createElement("label");
+      label.className = "field";
+      const span = document.createElement("span");
+      span.textContent = "选择导入来源";
+      const sel = document.createElement("select");
+      sel.autofocus = true;
+      (importField.options || []).forEach((o) => {
+        sel.append(new Option(o.label.replace("插件指针：", "已接入角色："), o.value));
+      });
+      sel.value = String(state.draft[importField.key] ?? importField.defaultValue ?? "");
+      label.append(span, sel);
+      const hint = document.createElement("p");
+      hint.className = "hint";
+      hint.textContent = "导入后将替换当前 soul.md 正文，并保留场景路由结构。";
+      content.append(label, hint);
+      const picked = await showDialog({
+        title: "导入人格壳",
+        content,
+        confirmLabel: "确认导入",
+        readValue: () => sel.value,
+      });
+      if (!picked) return;
+      state.draft[importField.key] = picked;
+      await runAction("import_soul_from_source", "正在导入人格壳…");
+    });
+    actions.append(importBtn);
   }
+  head.append(actions);
+  card.append(head);
 
   const curPid = String(state.draft._active_edit_id || "");
   if (state.lastAutofill && state.lastAutofill.pointer_id === curPid) {
@@ -2196,10 +1409,10 @@ function makeSoulEditorCard() {
     const bh = document.createElement("div");
     bh.className = "llm-banner-head";
     const bt = document.createElement("span");
-    bt.textContent = "✨ LLM 模型推填已完成（已写入 L1–L8 心理/动力学与能力域配置）";
+    bt.textContent = "LLM 模型推填已完成（已写入 L1–L8 心理/动力学与能力域配置）";
     const bclose = document.createElement("button");
     bclose.type = "button";
-    bclose.className = "llm-banner-close";
+    bclose.className = "button button--ghost icon-button";
     bclose.textContent = "×";
     bclose.title = "关闭提示";
     bclose.addEventListener("click", () => {
@@ -2234,33 +1447,24 @@ function makeSoulEditorCard() {
     card.append(banner);
   }
 
+  const foot = document.createElement("div");
+  foot.className = "soul-foot";
+  const footCount = document.createElement("span");
+  const footRoutes = document.createElement("span");
+  foot.append(footCount, footRoutes);
+
   function updateStats(text) {
-    stats.innerHTML = "";
     const txt = String(text || "");
-    const chars = document.createElement("span");
-    chars.className = "pill muted";
-    chars.textContent = txt.trim().length + " 字 · " + (txt ? txt.split("\n").length : 0) + " 行";
-    stats.append(chars);
+    footCount.textContent = "soul.md · " + txt.trim().length + " 字 · " + (txt ? txt.split("\n").length : 0) + " 行";
     const routes = parseRoutes(txt);
-    if (routes.length) {
-      routes.forEach((r) => {
-        const p = document.createElement("span");
-        p.className = "pill";
-        p.textContent = "route: " + r;
-        stats.append(p);
-      });
-    } else {
-      const p = document.createElement("span");
-      p.className = "pill muted";
-      p.textContent = "无 route 分段（整份注入）";
-      stats.append(p);
-    }
+    footRoutes.textContent = routes.length ? ("场景路由：" + routes.join(" / ")) : "注入模式：整篇注入";
   }
 
   const contentField = fieldOf(ed, "_soul_content");
   if (contentField) {
     const ta = document.createElement("textarea");
     ta.className = "soul-editor";
+    ta.setAttribute("aria-label", "人格壳正文");
     ta.placeholder = contentField.placeholder || "";
     ta.value = String(state.draft._soul_content ?? contentField.defaultValue ?? "");
     updateStats(ta.value);
@@ -2269,33 +1473,30 @@ function makeSoulEditorCard() {
       updateStats(ta.value);
       refreshSaveState();
     });
-    card.append(ta);
+    card.append(ta, foot);
   }
 
-  if (ident && ident.fields && ident.fields.length) {
-    const routeMode = String(state.draft["profile.soul.route_mode"] || "auto");
-    const marker = String(state.draft["profile.soul.marker"] || "");
-    const summaryHint = [marker, "注入：" + routeMode].filter(Boolean).join(" · ");
-    card.append(makeSubFold("高级设置：模板显示名、文件路径与注入模式", summaryHint, ident.fields));
+  const templateFields = [...(ident?.fields || []), ...(groupById("profile_speech")?.fields || [])];
+  if (templateFields.length) {
+    const fold = makeSubFold("模板与注入设置", "", templateFields);
+    fold.id = "template-fold";
+    card.append(fold);
   }
 
   return card;
 }
 
-function makeStandardCard(group, { collapsible = false, defaultOpen = false, titleOverride = "" } = {}) {
+function makeStandardCard(group, { collapsible = false, titleOverride = "" } = {}) {
   if (!group) return null;
-  const titleText = titleOverride || group.title;
+  const titleText = titleOverride || group.title.replace(/^[\u2460-\u2473]\s*/, "");
   if (collapsible) {
     const det = document.createElement("details");
     det.className = "card";
-    det.open = defaultOpen;
+    det.id = group.id;
     const sum = document.createElement("summary");
     const h2 = document.createElement("h2");
     h2.textContent = titleText;
-    const tip = document.createElement("span");
-    tip.className = "toggle-tip";
-    tip.textContent = (group.fields ? group.fields.length + " 项 · " : "") + "点击展开";
-    sum.append(h2, tip);
+    sum.append(h2);
     det.append(sum);
     if (group.description) {
       const desc = document.createElement("p");
@@ -2318,118 +1519,67 @@ function makeStandardCard(group, { collapsible = false, defaultOpen = false, tit
   if (group.description) {
     const desc = document.createElement("p");
     desc.className = "desc";
-    desc.textContent = group.description;
+    desc.textContent = group.id === "basic" ? "管理人格插件的全局开关。" : group.description;
     card.append(desc);
   }
   card.append(makeRowsList(group.fields || []));
   return card;
 }
 
-function makeSystemFoldCard() {
-  const groups = ["basic", "mind", "props", "runtime"].map(groupById).filter(Boolean);
-  if (!groups.length) return null;
-
-  const det = document.createElement("details");
-  det.className = "card";
-  det.open = false;
-  const sum = document.createElement("summary");
-  const h2 = document.createElement("h2");
-  h2.textContent = "⚙️ 全局与底层运行参数（心理模型开关 / 意图 / 运行环境）";
-  const tip = document.createElement("span");
-  tip.className = "toggle-tip";
-  tip.textContent = groups.length + " 组 · 点击展开";
-  sum.append(h2, tip);
-  det.append(sum);
-
-  groups.forEach((g) => {
-    const sub = document.createElement("div");
-    sub.className = "sub-group";
-    const h3 = document.createElement("h3");
-    h3.className = "sub-group-title";
-    h3.textContent = g.title;
-    sub.append(h3);
-    if (g.description) {
-      const p = document.createElement("p");
-      p.className = "desc";
-      p.style.marginTop = "0";
-      p.textContent = g.description;
-      sub.append(p);
-    }
-    sub.append(makeRowsList(g.fields || []));
-    det.append(sub);
-  });
-  return det;
-}
-
 function renderAll() {
-  const shell = el("shell");
-  shell.innerHTML = "";
-  if (!state.schema.length) {
-    shell.innerHTML = '<p class="loading">没有可用的人格模型配置。</p>';
-    return;
-  }
+  if (!state.schema.length) return;
+  const openFolds = new Set([...el("shell").querySelectorAll("details[open]")].map((fold) => fold.id));
+  el("profile-panel").replaceChildren();
+  [makeSoulEditorCard(), makeBindingFold()].filter(Boolean).forEach((node) => el("profile-panel").append(node));
+  el("corpus-panel").replaceChildren();
+  const corpus = makeCorpusCard();
+  if (corpus) el("corpus-panel").append(corpus);
 
-  const handled = new Set(["pointer_switch", "binding", "corpus_manage", "profile_soul_editor", "profile_identity", "profile_speech"]);
-  const orderedCards = [
-    makePointerAndBindingCard(),
-    makeCorpusCard(),
-    makeSoulEditorCard(),
-    makeStandardCard(groupById("profile_file_access"), { collapsible: true, defaultOpen: false, titleOverride: "③ 破壁文件读写权限（高阶实验开关）" }),
-    makeSystemFoldCard(),
-  ];
-  ["profile_file_access", "basic", "mind", "props", "runtime"].forEach((id) => handled.add(id));
-
-  orderedCards.forEach((node) => {
-    if (node) shell.append(node);
+  const system = el("system-fields");
+  system.replaceChildren();
+  const fileAccess = makeStandardCard(groupById("profile_file_access"), {
+    collapsible: true, titleOverride: "破壁文件读写权限（高阶实验开关）",
   });
+  if (fileAccess) system.append(fileAccess);
+  const handled = new Set(["pointer_switch", "binding", "corpus_manage", "profile_soul_editor",
+    "profile_identity", "profile_speech", "profile_file_access"]);
+  for (const group of state.schema) {
+    if (!handled.has(group.id)) system.append(makeStandardCard(group));
+  }
+  el("shell").querySelectorAll("details[id]").forEach((fold) => { fold.open = openFolds.has(fold.id); });
+}
 
-  state.schema.forEach((g) => {
-    if (!handled.has(g.id)) {
-      const extra = makeStandardCard(g);
-      if (extra) shell.append(extra);
-    }
+const tabs = [...el("persona-tabs").querySelectorAll('[role="tab"]')];
+function selectTab(id, focus = false) {
+  for (const tab of tabs) {
+    const selected = tab.id === id;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    el(tab.getAttribute("aria-controls")).hidden = !selected;
+    if (selected && focus) tab.focus();
+  }
+}
+
+for (const [index, tab] of tabs.entries()) {
+  tab.addEventListener("click", () => selectTab(tab.id));
+  tab.addEventListener("keydown", (event) => {
+    const next = {
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    selectTab(tabs[next].id, true);
   });
 }
 
-el("pointer-select").addEventListener("change", async (e) => {
-  const picked = e.target.value;
-  if (!picked || picked === state.values._active_edit_id) return;
-
-  if (picked.startsWith("__quick_create__:")) {
-    const charName = picked.slice("__quick_create__:".length);
-    if (dirty() && !(await askConfirm("当前有未保存修改，直接新建并切换到「" + charName + "」将丢弃当前未保存修改，确定继续吗？"))) {
-      renderPointerBar();
-      return;
-    }
-    const ok = await runAction(
-      "create_from_template",
-      "正在为 " + charName + " 创建指针…",
-      "",
-      Object.assign({}, state.draft, { _new_character_name: charName })
-    );
-    if (!ok) renderPointerBar();
-    return;
-  }
-
-  if (dirty() && !(await askConfirm("当前有未保存修改，切换角色将丢弃未保存内容，确定继续吗？"))) {
-    renderPointerBar();
-    return;
-  }
-  state.busy = "切换角色指针…";
-  state.lastAutofill = null;
-  refreshSaveState();
-  try {
-    const res = await apiSave({ _active_edit_id: picked });
-    if (res.page) hydratePage(res.page);
-    const activeLabel = el("pointer-select")?.selectedOptions?.[0]?.textContent || picked;
-    toast("已切换到：" + activeLabel, "ok");
-  } catch (err) {
-    toast("切换失败：" + err.message, "bad");
-    renderPointerBar();
-  } finally {
-    state.busy = "";
-    refreshSaveState();
-  }
+el("env-chip").addEventListener("click", () => {
+  selectTab("tab-system");
+  const diagnostics = el("env-setup-host");
+  diagnostics.focus({ preventScroll: true });
+  diagnostics.scrollIntoView({ block: "start" });
 });
 
 el("save").addEventListener("click", async () => {
@@ -2453,7 +1603,6 @@ el("save").addEventListener("click", async () => {
 });
 
 (async function init() {
-  state.token = tokenFromUrl();
   setLamp("warn", "读取中…");
   try {
     const detail = await apiGet();
@@ -2481,8 +1630,7 @@ el("save").addEventListener("click", async () => {
     } catch {}
     refreshAsrModelStatus();
   } catch (err) {
-    el("shell").innerHTML = '<p class="loading">加载失败：' + String(err.message || err) + "</p>";
-    setLamp("", "加载失败");
+    loadError(el("profile-panel"), err);
   }
 })();
 </script>

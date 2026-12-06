@@ -734,3 +734,70 @@ def format_relation_block(entry: Mapping[str, Any], subject_name: str = "") -> s
     if entry.get("last_interaction"):
         line += f"\n- 最近互动：{entry['last_interaction']}"
     return line
+
+
+_STORED_RELATIONS_CACHE: dict[Path, tuple[float, dict[str, dict[str, Any]]]] = {}
+
+
+def load_stored_relations_fast(state_root: Path | None) -> dict[str, dict[str, Any]]:
+    """按 mtime 轻量只读读取 `<state_root>/state/relations.json`（不触发全角色表扫描）。"""
+    if state_root is None:
+        return {}
+    rpath = relations_path(Path(state_root))
+    try:
+        mtime = rpath.stat().st_mtime
+    except OSError:
+        return {}
+    cached = _STORED_RELATIONS_CACHE.get(rpath)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    raw_targets = _read_raw_relations(Path(state_root))
+    coerced = {
+        tkey: coerce_relation_entry(tkey, None, entry)
+        for tkey, entry in raw_targets.items()
+    }
+    if len(_STORED_RELATIONS_CACHE) > 64:
+        _STORED_RELATIONS_CACHE.clear()
+    _STORED_RELATIONS_CACHE[rpath] = (mtime, coerced)
+    return coerced
+
+
+def format_chat_relations_block(
+    stored: Mapping[str, Mapping[str, Any]],
+    *,
+    subject_name: str = "",
+    present_names: Sequence[str] = (),
+) -> str:
+    """提取常规对话/多角色同台所需的关系锚点（仅输出已显式建立/设定的关系，默认全陌生不添噪声）。"""
+    if not stored:
+        return ""
+    lines: list[str] = []
+    subj_key = "".join(str(subject_name or "").split()).lower()
+    user_entry = stored.get("user")
+    if isinstance(user_entry, Mapping):
+        has_explicit_user = bool(
+            user_entry.get("known")
+            or user_entry.get("manual_override")
+            or user_entry.get("shared_memories")
+            or user_entry.get("relation_tag")
+        )
+        if has_explicit_user:
+            lines.append(format_relation_block(user_entry, subject_name=subject_name))
+
+    present_keys = {
+        "".join(str(name or "").split()).lower(): str(name or "").strip()
+        for name in present_names
+        if str(name or "").strip()
+    }
+    for tkey, entry in stored.items():
+        if not str(tkey).startswith("char:") or not isinstance(entry, Mapping):
+            continue
+        cname = str(entry.get("target_name") or str(tkey).split(":", 1)[1]).strip()
+        ckey = "".join(cname.split()).lower()
+        if not ckey or ckey == subj_key:
+            continue
+        if present_keys and ckey not in present_keys:
+            continue
+        if bool(entry.get("known")) or bool(entry.get("shared_memories")):
+            lines.append(format_relation_block(entry, subject_name=subject_name))
+    return "\n".join(lines)

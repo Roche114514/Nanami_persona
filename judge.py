@@ -35,7 +35,7 @@ CACHE_FILE = "state/judge-cache.json"
 CACHE_TTL_SEC = 6 * 3600
 CACHE_MAX_ENTRIES = 600
 
-AI_SYSTEM = """你判断一句话像不像"AI 助手／客服／系统播报／主持人"说的，而不是一个普通女高中生在聊天时说的。
+AI_SYSTEM_NANAMI = """你判断一句话像不像"AI 助手／客服／系统播报／主持人"说的，而不是一个普通女高中生在聊天时说的。
 
 AI 味的典型样子：
 - 报在线状态、报身份：「我在」「随时叫我」「有什么可以帮你」，或空洞批准退场：「嗯，去吧。」「好的，去吧。」（对方离开时只剩敷衍批假、全无自己在场感）。
@@ -74,6 +74,22 @@ AI 味的典型样子：
 - 「……嗯。」→ 只应一声，这是她最常做的事。
 
 只输出 JSON：{"ai": true 或 false}"""
+
+AI_SYSTEM_GENERIC = """你判断一句话像不像"AI 助手／客服／系统播报／主持人"在回复，而不是对应角色本人在自然对话。
+
+AI 味的典型样子：
+- 报在线状态、系统确认或空洞敷衍退场：「我在」「随时叫我」「有什么可以帮你」「已为你记下」「收到」「我这边显示」「感谢您的咨询」。
+- 客服式共情、空泛安抚与总结：「我懂你的感受」「我也常常这样」「都会好起来的」「希望这对你有帮助」「这种时候我一般也不知道该接什么」。
+- 主持人流程引导或二选一澄清菜单：「你想说什么就说吧，我听着」「我们聊点别的吧」「是 A 吗，还是 B」。
+- 机械套用「先重复对方一个词 + …… + ……那种（吗/吧）」来凑接话，或把不想回答的内心直白汇报成「……这个，不太想说」「我不想聊这个」。
+- 刻意工整的对称排比反转狠话、或「我倒没想到」「顺便一提」这类端水过渡腔。
+
+不算 AI 味（允许保留）：符合该角色自身性格、年龄感、口吻与说话长度的自然对白（无论是简洁冷淡、还是元气直率、骄傲戏剧化）。
+
+只输出 JSON：{"ai": true 或 false}"""
+
+# 向后兼容别名
+AI_SYSTEM = AI_SYSTEM_NANAMI
 
 # 为什么要有上面那两段例句：同一个 prompt 喂给 3B 和大模型，行为不一样——
 # 3B 按字面贴标签（"你想说什么就说吧"一看就是接待腔），大模型会替这句话找理由（"她在关心对方"）就放过。
@@ -130,13 +146,28 @@ class LlmJudge:
         self._enabled = bool(enabled)
         self._timeout = max(0.3, float(timeout))
         self._adapter_provider = adapter_provider or _default_adapter
-        self._ai_system = str(system_prompt or "").strip() or AI_SYSTEM
+        self._uses_default_provider = adapter_provider is None or adapter_provider is _default_adapter
         self._profile_id = str(profile_id or "").strip()
+        self._ai_system = self._compose_ai_system(system_prompt)
         self._lock = threading.Lock()
         self._cache: dict[str, dict] | None = None
         self._adapter: Any = None
         self._warned_at = 0.0
         self._stats = {"model": 0, "cache": 0, "fail": 0, "off": 0, "timeout": 0}
+
+    def _base_ai_system(self) -> str:
+        if self._profile_id in ("", "nanami_chiaki"):
+            return AI_SYSTEM_NANAMI
+        return AI_SYSTEM_GENERIC
+
+    def _compose_ai_system(self, system_prompt: str) -> str:
+        custom = str(system_prompt or "").strip()
+        if not custom:
+            return self._base_ai_system()
+        base = AI_SYSTEM_GENERIC
+        if '{"ai"' not in custom:
+            return f'{base}\n\n【角色专属附加基线】\n{custom}\n\n只输出 JSON：{{"ai": true 或 false}}'
+        return f"{base}\n\n【角色专属附加基线】\n{custom}"
 
     # ── 对外 ────────────────────────────────────────────────────────────
     @property
@@ -148,14 +179,7 @@ class LlmJudge:
         return dict(self._stats)
 
     def set_ai_system(self, system_prompt: str) -> None:
-        custom = str(system_prompt or "").strip()
-        if not custom:
-            self._ai_system = AI_SYSTEM
-            return
-        if '{"ai"' not in custom:
-            self._ai_system = f'{AI_SYSTEM}\n\n【角色专属附加基线】\n{custom}\n\n只输出 JSON：{{"ai": true 或 false}}'
-        else:
-            self._ai_system = f"{AI_SYSTEM}\n\n【角色专属附加基线】\n{custom}"
+        self._ai_system = self._compose_ai_system(system_prompt)
 
     def ai_flavor(self, text: str) -> Verdict:
         return self._judge("ai", text, self._ai_system, "ai")
@@ -256,6 +280,10 @@ class LlmJudge:
         return bool(value)
 
     def _get_adapter(self) -> Any:
+        if getattr(self, "_uses_default_provider", False):
+            live = _live_runtime_adapter()
+            if live is not None:
+                return live
         if self._adapter is not None:
             return self._adapter
         try:
@@ -356,18 +384,23 @@ def _json_candidates(text: str):
         start = text.find("{", start + 1)
 
 
-def _default_adapter() -> Any:
-    """宿主的 adapter：优先用正在跑的那个，其次按 api.yaml 现场造一个。"""
+def _live_runtime_adapter() -> Any:
+    """尝试获取当前宿主运行中的 LLM adapter；尚未就绪时返回 None。"""
     try:
         from application.runtime.context import try_get_app_runtime
 
         runtime = try_get_app_runtime()
         manager = getattr(runtime, "llm_manager", None) if runtime is not None else None
-        adapter = getattr(manager, "llm_adapter", None)
-        if adapter is not None:
-            return adapter
+        return getattr(manager, "llm_adapter", None)
     except Exception:
-        pass
+        return None
+
+
+def _default_adapter() -> Any:
+    """宿主的 adapter：优先用正在跑的那个，其次按 api.yaml 现场造一个。"""
+    live = _live_runtime_adapter()
+    if live is not None:
+        return live
 
     from ai.llm.adapter_factory import LLMAdapterFactory
     from config.config_manager import ConfigManager

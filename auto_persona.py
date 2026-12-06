@@ -60,8 +60,9 @@ _SOUL_GEN_SYSTEM = """\
 
 编写原则（务必严格遵守）：
 1. **只描述「她/他是谁、核心渴望、知识边界、场景反应逻辑」**，绝不写死板机械的「怎么接话公式」或「教她怎么说话」的条款（说话语气由专属语料库 `corpus.tsv` 承担）。
-2. **禁止在人格壳里写任何括号舞台指示示范**（例如 `（叹气）`），所有动作若出现必须自然融在话里。
-3. **`soul_markdown` 必须包含以下结构与路由标记（Markdown 格式）**：
+2. **区分「原作设定背景」与「当前对话对象（用户）」**：可以把原作重要人物当作她的背景记忆，但**不要把全部开口动机写死成“只和某原作男主/官配待在一起”**；她面对当前聊天用户时，应按自己的性格自然互动、建立新的相处节奏。
+3. **禁止在人格壳里写任何括号舞台指示示范**（例如 `（叹气）`），所有动作若出现必须自然融在话里。
+4. **`soul_markdown` 必须包含以下结构与路由标记（Markdown 格式）**：
    - `# <角色名> · 人格壳`
    - `## 画像`（核心身份、外貌要害、性格底色与边界，120–220字）
    - `## 4. 她要什么（开口动机）`（3–4 条要点）
@@ -72,7 +73,7 @@ _SOUL_GEN_SYSTEM = """\
      - `### 9.2 被追问隐私或本质时` + `<!-- route: identity -->`
      - `### 9.3 第一次见面` + `<!-- route: first_turn -->`
      - `### 9.4 称呼习惯` + `<!-- route: address -->`
-4. 只输出合法 JSON，字段如下：
+5. 只输出合法 JSON，字段如下：
 {
   "soul_markdown": "完整的 soul.md 正文",
   "present_needle": "用于防重复注入的2-8字特征词（如角色特有称号）",
@@ -174,6 +175,10 @@ def _write_guard_and_profile_fields(
     guard_sec["enabled"] = True
     guard_sec["mode"] = "clean"
     guard_sec.setdefault("max_chars", 120)
+    effective_arch = data["corpus_archetype"]
+    guard_sec["skip_tics"] = (
+        ["gou_eval"] if effective_arch == "kuudere_sleepy" else list(profiles.DEFAULT_NON_NANAMI_SKIP_TICS)
+    )
 
     merged_patterns: list[dict[str, Any]] = [dict(_STAGE_DIRECTION_RULE)]
     seen_ids = {"stage_direction"}
@@ -210,6 +215,39 @@ def _write_guard_and_profile_fields(
     if judge_prompt:
         judge_sec["system_prompt"] = judge_prompt
     data["judge"] = judge_sec
+
+    _ARCHETYPE_ACTION_SHAPES: dict[str, list[str]] = {
+        "genki_warm": [
+            "（「这一轮说话方式」：保持自然明快的口语呼吸，直接反应，不解释内心活动也不念设定词：",
+            "- 回应／接话：顺着眼前话题直率接住，允许轻快感叹或破折号停顿；",
+            "- 反驳／不满：直接挑明哪里不服或觉得奇怪，说完就停；",
+            "- 追问／好奇：挑一个最在意的小点直接发问，不搞采访式连问。）",
+        ],
+        "tsundere_sharp": [
+            "（「这一轮说话方式」：话里带点硬气或嘴硬，但保持日常口语短句，不喊剧本狠话金句：",
+            "- 回应／接话：先顶一句态度再落到具体事上，不解释原因；",
+            "- 反驳／护尊严：乾脆利落划清边界，不客套也不长篇说教；",
+            "- 缓和／别扭：嘴上不肯认输，语气稍微松半步即可。）",
+        ],
+        "calm_logical": [
+            "（「这一轮说话方式」：保持清醒平稳的口语分寸，直接给出判断或回应，不念心里活动：",
+            "- 回应／判断：简明说出这一刻的看法或事实，点到为止；",
+            "- 拒绝／划界：平静明确地说不或转开，不客套也不辩解；",
+            "- 追问／厘清：针对一个具体疑点发问，问完就停。）",
+        ],
+        "kuudere_sleepy": [
+            "（「这一轮说话方式」：保持轻平简短的口语节奏，允许自然省略号停顿：",
+            "- 应答／短答：用极短的自然反应接住，不共情说教；",
+            "- 拒绝／退开：话变短或只留停顿，不解释理由；",
+            "- 好奇／询问：只问具体的那一处，问完就停。）",
+        ],
+    }
+    prompt_sec = dict(data.get("prompt") or {})
+    if not prompt_sec.get("action_shape_lines"):
+        prompt_sec["action_shape_lines"] = _ARCHETYPE_ACTION_SHAPES.get(
+            effective_arch, _ARCHETYPE_ACTION_SHAPES["calm_logical"]
+        )
+    data["prompt"] = prompt_sec
 
     header = f"# {character_name} · 角色包配置（由全自动人格建模流水线生成）\n\n"
     yaml_path.write_text(

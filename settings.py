@@ -32,16 +32,26 @@ class GuardSettings:
     mode: str = "clean"
     # 分句长度超过这个数就跳过守卫（长段落多半是她在讲一件复杂的事，规则容易误伤）。
     max_chars: int = 120
+    # 按角色跳过指定规则（如 ["dash", "wu_to_pause", "gou_eval"]）
+    skip_tics: tuple[str, ...] = ()
 
     @staticmethod
     def from_dict(raw: dict[str, Any]) -> "GuardSettings":
         mode = str(raw.get("mode") or "clean").strip().lower()
         if mode not in ("clean", "report", "off"):
             mode = "clean"
+        raw_skip = raw.get("skip_tics")
+        if isinstance(raw_skip, str):
+            skip_tics = tuple(part.strip() for part in raw_skip.split(",") if part.strip())
+        elif isinstance(raw_skip, (list, tuple, set)):
+            skip_tics = tuple(str(part).strip() for part in raw_skip if str(part).strip())
+        else:
+            skip_tics = ()
         return GuardSettings(
             enabled=bool(raw.get("enabled", True)) and mode != "off",
             mode=mode,
             max_chars=max(8, int(raw.get("max_chars", 120))),
+            skip_tics=skip_tics,
         )
 
 
@@ -103,24 +113,29 @@ class MindSettings:
 
 @dataclass(frozen=True)
 class ContractSettings:
-    """输出契约适配（把宿主那套"至少两条、最后一条必须 CHOICE"改成她说话的样子）。
-
-    这些开关只改**提示词里的要求文本**，不改宿主的校验代码：
-    校验只需要 `dialog` 非空 + 每条有 `character_name`/`speech`/`sprite`。
-    """
+    """输出契约、思维链显示和模型历史的适配选项。"""
 
     enabled: bool = True
     relax_array_min: bool = True
     max_dialog_items: int = 3
     max_speech_chars: int = 34
+    cot_brain_mouth: str = "auto"
+    cot_mask_busy_bar: bool = True
+    strip_old_cot_in_history: bool = True
 
     @staticmethod
     def from_dict(raw: dict[str, Any]) -> "ContractSettings":
+        value = raw.get("cot_brain_mouth")
+        # PyYAML reads an unquoted "off" as False.
+        cot_mode = "off" if value is False else str(value or "auto").strip().lower()
         return ContractSettings(
             enabled=bool(raw.get("enabled", True)),
             relax_array_min=bool(raw.get("relax_array_min", True)),
             max_dialog_items=max(0, min(20, int(raw.get("max_dialog_items", 3)))),
             max_speech_chars=max(0, min(400, int(raw.get("max_speech_chars", 34)))),
+            cot_brain_mouth=cot_mode if cot_mode in ("auto", "always", "off") else "auto",
+            cot_mask_busy_bar=bool(raw.get("cot_mask_busy_bar", True)),
+            strip_old_cot_in_history=bool(raw.get("strip_old_cot_in_history", True)),
         )
 
 

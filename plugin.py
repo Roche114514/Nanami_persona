@@ -20,18 +20,27 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-from sdk.handlers import MessageHandler
-from sdk.messages import LLMDialogMessage
+from core.chat_history.models import is_compact_summary_message
+from sdk.handlers import MessageHandler, UIOutputMessageHandler
+from sdk.messages import LLMDialogMessage, PresentationMessage
 from sdk.plugin import PluginBase
-from sdk.types import OutputContractPatch, RequirementPatch, RequirementSpec
+from sdk.types import OutputContractPatch, RequirementPatch
 
 from . import mind_params
 from . import persona_fs_tools
 from . import persona_state
 from . import props as props_module
+from . import relations as relations_module
 from . import soul_route
 from . import trust as trust_module
 from .dynamics import DynamicsEngine
+from .history_overlay import (
+    HistoryOverlayStore,
+    is_system_name as _is_system_name,
+    match_cot_name,
+    normalize_name as _key,
+    sync_speech_translation,
+)
 from .judge import LlmJudge
 from .mind_bridge import MindCard, PersonaToolkit, chat_key_of
 from .names import NameMemory
@@ -56,19 +65,29 @@ PLUGIN_DESCRIPTION = (
     "大脑-嘴巴解耦表达、L1–L8分层心理与科学量化态度转变模型（含离开沉默与破冰），需 Node 18+。"
 )
 
-# 宿主默认把它们当"非立绘"关键字
-_SYSTEM_NAMES = frozenset(
-    {"narr", "旁白", "choice", "选项", "stat", "数值", "scene", "场景", "cot", "思维链", "cg", "bgm"}
-)
-
 # 宿主默认输出契约的 id（`ai/llm/template_generator.py: DEFAULT_DIALOG_CONTRACT_ID`）
 _DIALOG_CONTRACT_ID = "default.dialog.v1"
 
-# 放宽 dialog 数组下限：宿主要求"至少两个元素"，她一句话就是一句话。
-_ARRAY_REQUIREMENT = (
-    "对话结构：所有对话和事件必须按时间顺序放入 dialog 数组中；"
-    "正常情况只输出 1 句自然的话，避免拆成「先反问再陈述」两段式，最多不超过 {n} 个。"
+# 放宽全局 dialog 数组下限：宿主要求"至少两个元素"，中性放宽为至少 1 个元素；
+# 各角色自己的句数/字数约束由 before_chat 动态注入，避免全局污染未绑定角色或不同角色包。
+_ARRAY_REQUIREMENT = "对话结构：所有对话和事件必须按时间顺序放入 dialog 数组中，数组中至少包含 1 个元素。"
+_COT_TAG_TEMPLATE = "<心境>...</心境><意图>...</意图><口吻>...</口吻>"
+_COT_BRAIN_MOUTH_REQUIREMENT = (
+    "思维链（COT）：在可见对话或旁白之前，将一条不向玩家显示的条目放在 dialog 首位，"
+    "character_name 为 COT。按非立绘规则使用 sprite 为 \"-1\"，或在语义选图模式使用空 vibe。"
+    f"其 speech 写 {_COT_TAG_TEMPLATE}，"
+    "分别用短语写当前心境（有【此刻】卡时以它为准）、即时反应意图和口吻检查（避开助手腔）。"
+    "后续角色的 speech 只写自然口语，绝不复述或解释 COT 分析。"
 )
+_COT_BRAIN_MOUTH_TAGS = ("<心境>", "<意图>", "<口吻>", "<避坑>")
+_COT_ALIGNMENT_MARKER = "【思维链与台词】"
+_COT_RULE_HEADER = re.compile(
+    r"^\s*(?:[-*]\s*|\d+[.)、]\s*)?(?:思维链|COT|Chain[- ]of[- ]thought)"
+    r"(?:\s*[（(][^）)]*[）)])?\s*[:：]",
+    re.IGNORECASE,
+)
+_COT_RULE_NAME = re.compile(r"\bCOT\b|思维链", re.IGNORECASE)
+_COT_RULE_ACTION = re.compile(r"输出|插入|必须|要求|\b(?:add|prepend|required?)\b", re.IGNORECASE)
 
 # 单条台词字数上限。宿主那一份只在启动表单里填了数才出现（默认 0 = 不限），
 # 而她的形状是"一句不长"，所以由插件按 settings 补一条，跟启动表单无关。
@@ -158,14 +177,9 @@ SOUL_MARKER = "【她是谁】"
 #   她答"想找个有树荫的地方睡一会儿"——那是画像里写的"很小的愿望"的具体道具）。
 #   壳写的只能是形状，不许当素材库用。
 _STATE_ONLY_NOTE = (
-    '（上面那几行是你此刻的状态，不是台词：别照着念、别把「我想要」说出来，也别拿它去盘问对方。'
-    '你要说的那一两句，必须落在这几行里——身上怎么样、你自己怎么看、这一轮想干的那件事、心里的起伏。'
-    '这几行里没有的东西，别顺口补一句凑数。'
-    '上面那份写"她是谁"的说明书写的是她的**形状**，不是给你的素材：具体说什么只能来自这几行和他说的话，'
-    '不能从那份说明书里挑一句来当台词。'
-    '说话是给**他**听的，不是给自己记账：玩到哪儿、过没过、用了多久，他不知道、也接不住。'
-    '你还不知道对面是谁；他自报过名字，上面才会多出「你叫他……那一行」的提示。'
-    '过去的事别生：家人、学校、小时候这类细节你没有，也不要编。）'
+    '（以上是【此刻】的真实状态，不是台词：别照着念、别汇报「我想要」，也别拿状态去盘问对方；'
+    '说话要给**他**听，不给自己记账，也不要把人格说明里的设定当成现成素材照搬；'
+    '未提到的过去/家人/学校细节不要生编。）'
 )
 
 # 第一次开口：**2026-11-12 改过一次，原来那条是错的。**
@@ -174,10 +188,8 @@ _STATE_ONLY_NOTE = (
 # （问一句"你是谁"就是最自然的那一句）；要避开的只有登记表腔和采访式追问。
 _FIRST_TURN_NOTE = (
     "（这是这一场第一次开口：**你不认识这个人**。"
-    "所以第一句是朝他的——一句「你是……？」这种问法，或者对「有人突然在这儿」有点反应；"
-    "不是把自己的状态报一遍，那像自言自语。"
-    "要避开的只有两样：**登记表腔**（不问“我该怎么称呼你”“你想让我怎么叫你”）、"
-    "**采访**（不问他在做什么、做什么工作，也不追着问细节）。问一句就停。）"
+    "第一句朝向他即可——一句「你是……？」或对「有人突然在这儿」的反应，不要自言自语报状态；"
+    "避开登记表腔和采访式追问，问一句就停。）"
 )
 
 # 卡片上的动作只是"她打算怎么处理这句"，不是"这句话该长什么样"。
@@ -195,13 +207,21 @@ _ACTION_SHAPE_LINES = (
 )
 _ACTION_SHAPE = chr(10).join(_ACTION_SHAPE_LINES)
 
+_GENERIC_ACTION_SHAPE_LINES = (
+    "（「这一轮说话方式」：顺着当前心境与角色口吻直接开口，**不是台词，不许照抄**：",
+    "- 应答／接话：自然直白地接住当前话题，不解释心理过程，不套客服或主持人模板；",
+    "- 顶回去／拒绝：按角色性格直接表态或划清边界，说完就停；",
+    "- 反问／好奇：挑一个具体细节问清，不连发盘问；",
+    "- 沉默／敷衍：话收短或留停顿，不硬找话接。）",
+)
+_GENERIC_ACTION_SHAPE = chr(10).join(_GENERIC_ACTION_SHAPE_LINES)
+
 _GENERIC_STATE_ONLY_NOTE = (
-    "（本轮的态度、去留立场与信息给多给少，以【此刻】心理模型算出的「我想要 / 这一轮我只想 / 说话尺度」为主导；人格壳只管说话口吻与世界观边界。"
-    "以上是心理与精力状态，不是台词：不要复述状态标签，也不要摘抄人格说明里的书面语；"
-    "说话要像真人在聊天软件里随口打字的大白话，可以琐碎或带口语停顿，禁止工整对仗、排比金句或像背剧本台词一样装狠。"
+    "（以上是此刻的心理与精力状态，不是台词：别复述状态标签，也别摘抄人格说明里的书面语；"
+    "按角色本人的真实口吻自然打字说话，禁止客服腔、工整排比金句或像背剧本台词一样装狠。）"
 )
 _GENERIC_FIRST_TURN_NOTE = (
-    "（这是本场首次对话：你还不认识对方，回应自然朝向对方即可，避免客服腔、登记表式追问或查户口。）"
+    "（这是本场首次对话：你还不认识对方，回应自然朝向对方即可，避免客服腔或查户口。）"
 )
 
 _DEFAULT_WANT_TRANSLATIONS: dict[str, str] = {
@@ -250,12 +270,12 @@ def _translate_want_action(raw_state: dict[str, Any], profile: Any) -> str:
         archetype = str(getattr(profile, "corpus_archetype", "") or "").strip().lower()
         ret_drive = float((raw_state.get("socialState") or {}).get("retaliationDrive") or 0.0)
         if archetype == "tsundere_sharp" or ret_drive >= 0.45:
-            defense_note = "；防御机制（硬顶/岔开）：严禁用「这个不太想说 / 我不想聊」汇报内心，不想答就直接反呛回去或硬拐到别的事"
+            defense_note = "；不想答就直接反呛或岔开，绝不汇报「不太想说/不想聊」"
         elif archetype == "kuudere_sleepy":
-            defense_note = "；防御机制（极简沉默/装糊涂）：严禁用「这个不太想说 / 我不想聊」汇报内心，不想答就直接回「……」或含糊一句「忘了」「没什么」"
+            defense_note = "；不想答就只回「……」或含糊「忘了/没什么」，绝不汇报「不太想说/不想聊」"
         else:
-            defense_note = "；防御机制（话题逃避）：严禁用「这个不太想说 / 我不想聊」汇报内心，不想答就直接反问对方或岔去眼前的具体细节"
-    return f"（行动转译｜{want_id}：{translated}{defense_note}）"
+            defense_note = "；不想答就直接反问或岔去具体细节，绝不汇报「不太想说/不想聊」"
+    return f"（行动落点｜{want_id}：{translated}{defense_note}）"
 
 # 称呼的边界：能把一个"独立称呼"和句子其余部分分开的字符。
 # 只在这两种位置上才允许删掉多余的称呼——句子里当主语的「小黑同学」删了句子就断了。
@@ -289,21 +309,10 @@ def _standalone_span(text: str, index: int, address: str) -> tuple[int, int] | N
 _SPEECH_MAX_REQUIREMENT = "台词长度：每一句 speech 不超过 {n} 个字符（含标点）。口语短句自然收住，不要为了凑节奏硬拆成两句。"
 
 
-def _key(name: str) -> str:
-    return "".join(str(name or "").split()).lower()
-
-
-def _is_system_name(name: str) -> bool:
-    return _key(name) in _SYSTEM_NAMES
-
-
 def _semantic_media_mode() -> bool:
     """宿主这次是不是语义选图模式（那种模式下守卫不参与）。"""
     try:
-        from application.runtime.context import try_get_app_runtime
-
-        runtime = try_get_app_runtime()
-        manager = getattr(runtime, "llm_manager", None) if runtime is not None else None
+        manager = getattr(_app_runtime(), "llm_manager", None)
         return str(getattr(manager, "media_selection_mode", "indexed") or "").strip().lower() == "semantic"
     except Exception:
         return False
@@ -438,6 +447,17 @@ class CharacterRuntime:
         self._chat_key = ""
         self._seen_name_signature: _TurnSignature | None = None
         self._multi_character = False
+        self._present_names: tuple[str, ...] = ()
+        self._last_user_count = 0
+        self._compacted_pending = False
+        self._compacted_expected_user_count: int | None = None
+        self._compacted_count = 0
+        self._durable_session_id = ""
+        self._last_committed_seq: int | None = None
+        self._last_committed_role = ""
+        self._last_committed_user_seq: int | None = None
+        self._last_seen_user_seq: int | None = None
+        self._known_by_relation = False
         self._forwarded_by_turn: dict[int | None, int] = {}
         self._address_idle = 0
         self._address_seen = ""
@@ -446,7 +466,6 @@ class CharacterRuntime:
         self._custom_wound_scores: dict[str, float] = {}
         self._custom_wound_sig: _TurnSignature | None = None
         self._custom_wound_hit: str = ""
-        self._custom_repaired: bool = False
         self._custom_repaired: bool = False
 
     @property
@@ -593,18 +612,38 @@ class CharacterRuntime:
         self._mind_ready = eff.mind.enabled and self._toolkit is not None
         self._active = self._present and self._mind_ready
         self._multi_character = multi_total > 1
+        self._present_names = tuple(str(one).strip() for one in names if str(one).strip())
 
-        self._session_hint = str(getattr(context, "session_id", "") or "").strip()
+        meta = getattr(context, "metadata", None) or {}
+        self._durable_session_id = str(getattr(context, "session_id", "") or "").strip()
+        self._session_hint = self._durable_session_id or str(
+            (meta.get("historyPath") if isinstance(meta, dict) else "") or ""
+        ).strip()
+        self._compacted_pending = False
+        self._compacted_expected_user_count = None
+        self._compacted_count = 0
+        self._last_committed_seq = None
+        self._last_committed_role = ""
+        self._last_committed_user_seq = None
+        self._last_seen_user_seq = None
         self._chat_key = ""
+        self._turn_signature = None
+        self._turn_card = None
+        self._turn_address_note = ""
+        self._prop_signature = None
+        self._seen_name_signature = None
+        self._spoke = False
+        self._turn_count = 0
+        self._last_user_count = 0
+        self._known_by_relation = False
         self._address_seen = ""
         self._address_idle = 0
         self._address_said_turn = -1
         self._address_said_count = 0
-        self._custom_wound_scores: dict[str, float] = {}
-        self._custom_wound_sig: _TurnSignature | None = None
-        self._custom_wound_hit: str = ""
-        self._custom_repaired: bool = False
-        self._custom_repaired: bool = False
+        self._custom_wound_scores = {}
+        self._custom_wound_sig = None
+        self._custom_wound_hit = ""
+        self._custom_repaired = False
 
         if not present:
             return False, False, f"没有 {target_name}"
@@ -620,36 +659,138 @@ class CharacterRuntime:
         return True, True, note
 
     def _ensure_chat_key(self, settings: Settings) -> str:
-        if self._chat_key:
+        with self._lock:
+            if self._chat_key:
+                return self._chat_key
+            hint = self._session_hint or _history_hint()
+            prefix = settings.chat_key_prefix
+            if self._pointer is not None and self._pointer.chat_key_prefix:
+                prefix = self._pointer.chat_key_prefix
+            elif self.pointer_id != DEFAULT_PRIMARY_ID and not prefix.endswith(self.pointer_id):
+                prefix = f"{prefix}:{self.pointer_id}" if prefix else self.pointer_id
+            self._chat_key = chat_key_of(prefix, hint)
+            logger.info(
+                "nanami_persona[%s]: 会话键 %s（来源=%s）",
+                self.pointer_id, self._chat_key, "session_id" if self._session_hint else hint,
+            )
             return self._chat_key
-        hint = self._session_hint or _history_hint()
-        prefix = settings.chat_key_prefix
-        if self._pointer is not None and self._pointer.chat_key_prefix:
-            prefix = self._pointer.chat_key_prefix
-        elif self.pointer_id != DEFAULT_PRIMARY_ID and not prefix.endswith(self.pointer_id):
-            prefix = f"{prefix}:{self.pointer_id}" if prefix else self.pointer_id
-        self._chat_key = chat_key_of(prefix, hint)
-        logger.info(
-            "nanami_persona[%s]: 会话键 %s（来源=%s）",
-            self.pointer_id, self._chat_key, "session_id" if self._session_hint else hint,
-        )
-        return self._chat_key
 
-    def before_chat(self, context, his_text: str, signature: _TurnSignature) -> None:
+    def before_chat(
+        self,
+        context,
+        his_text: str,
+        signature: _TurnSignature,
+        *,
+        defer_file_scope: bool = False,
+    ) -> dict[str, Any] | None:
         if not (self._active or self._present):
-            return
+            return None
         settings = self.effective_settings()
         if settings is None:
-            return
+            return None
+        messages = context.messages
+        prior_assistant = _count_assistant_turns(messages)
+        with self._lock:
+            compacted = self._compacted_pending
+            expected = self._compacted_expected_user_count
+            self._compacted_pending = False
+            self._compacted_expected_user_count = None
+            user_seq = self._last_committed_user_seq
+
+        if signature.count < self._last_user_count:
+            if compacted and (signature.count > 0 or prior_assistant > 0):
+                self._compacted_count += 1
+                self._spoke = self._spoke or prior_assistant > 0
+                self._turn_count = max(self._turn_count, prior_assistant)
+                with self._lock:
+                    previous = self._turn_signature
+                    if (
+                        signature.count and previous and previous.text == signature.text
+                        and user_seq == self._last_seen_user_seq
+                    ):
+                        # The same retained turn has a new position in the compacted window.
+                        for attr in ("_turn_signature", "_prop_signature", "_seen_name_signature", "_custom_wound_sig"):
+                            if previous.same_as(getattr(self, attr)):
+                                setattr(self, attr, signature)
+                logger.debug(
+                    "nanami_persona[%s]: Auto-Compact retained %d user turns (expected %s)",
+                    self.pointer_id, signature.count, expected,
+                )
+            else:
+                self._ledger.take()
+                with self._lock:
+                    self._turn_signature = None
+                    self._turn_card = None
+                    self._turn_address_note = ""
+                    self._prop_signature = None
+                    self._seen_name_signature = None
+                    self._custom_wound_scores.clear()
+                    self._custom_wound_sig = None
+                    self._custom_wound_hit = ""
+                    self._custom_repaired = False
+                self._spoke = prior_assistant > 0
+                self._turn_count = prior_assistant
+                if signature.count == 0 and prior_assistant == 0 and self._chat_key:
+                    self._plugin._history_overlay.clear(self._chat_key)
+        elif prior_assistant > 0 and not self._spoke:
+            self._spoke = True
+            self._turn_count = max(self._turn_count, prior_assistant)
+
+        last_role = str(messages[-1].get("role") or "") if messages else ""
+        if signature.same_as(self._turn_signature) and last_role == "user" and self._ledger.peek_size() > 0:
+            # 用户点击 reroll 重新生成：丢弃上一轮被否决的气泡，绝不写回 --her
+            self._ledger.take()
+        self._last_user_count = signature.count
+        self._last_seen_user_seq = user_seq
+
+        rel_stored = relations_module.load_stored_relations_fast(self._state_root)
+        rel_user = rel_stored.get("user") if isinstance(rel_stored, dict) else None
+        known_by_rel = bool(isinstance(rel_user, dict) and rel_user.get("known"))
+        self._known_by_relation = known_by_rel
+        relations_block = relations_module.format_chat_relations_block(
+            rel_stored,
+            subject_name=self.character_name,
+            present_names=self._present_names,
+        )
+        rhythm_note = _contract_rhythm_note(settings, character=self.character_name, multi=self._multi_character)
+
         extra_routes = self._profile.routes if self._profile else None
-        if not self._active:
-            self._inject_soul(
-                context,
-                soul_route.context_from("", first_turn=not self._spoke, custom_routes=extra_routes),
+        is_perception = _is_perception_turn(messages)
+        is_first_static = (not self._spoke) and (not known_by_rel)
+
+        if not self._active or not his_text or is_perception:
+            route_ctx = soul_route.context_from(
+                "",
+                first_turn=is_first_static,
+                has_name=known_by_rel,
+                custom_routes=extra_routes,
             )
-            return
-        if not his_text:
-            return
+            self._inject_soul(context, route_ctx)
+            static_extras = [x for x in (relations_block, rhythm_note) if x]
+            if static_extras:
+                extra_block = "\n\n".join(static_extras)
+                if not _already_injected(messages, extra_block):
+                    if settings.mind.card_position == "user":
+                        _attach_to_last_user(messages, extra_block)
+                    else:
+                        _append_system(messages, extra_block)
+            if self._profile is not None or self._soul_text:
+                from . import acg_corpus
+
+                corpus_pairs = acg_corpus.sample_few_shot(
+                    "stay",
+                    k=3,
+                    seed=f"{self.pointer_id}:open:{prior_assistant}",
+                    profile_dir=(self._profile.profile_dir if self._profile else None),
+                    data_root=self._state_root,
+                    archetype=(getattr(self._profile, "corpus_archetype", "") if self._profile else ""),
+                )
+                profile_pairs = tuple(getattr(self._profile, "few_shot", ()) or ())[:2] if self._profile else ()
+                merged_pairs = corpus_pairs + profile_pairs
+                if merged_pairs:
+                    _inject_few_shot(messages, merged_pairs, self.character_name)
+            return None
+
         chat_key = self._ensure_chat_key(settings)
         self._flush_reply(settings)
 
@@ -722,6 +863,26 @@ class CharacterRuntime:
             "social_traits": eff_social,
             "basin": (dyn_snap.basin if dyn_snap is not None else "calm"),
         }
+        prop_activity = None
+        if self._props is not None:
+            with self._lock:
+                seen = signature.same_as(self._prop_signature)
+                if not seen:
+                    self._prop_signature = signature
+            if seen:
+                prop_activity = self._props.peek(chat_key)
+            else:
+                prop_activity = self._props.ensure(
+                    chat_key,
+                    energy=None if card is None else float(getattr(card, "energy", 0.0) or 0.0),
+                    action=str(getattr(card, "action", "") or "") if card is not None else "",
+                    appraisal=str(getattr(card, "appraisal", "") or "") if card is not None else "",
+                    his_text=his_text,
+                    agenda=agenda,
+                    mood_v=mood_v,
+                    need=need_val,
+                    wound=wound_val,
+                )
         turn_state = persona_state.compose(
             energy=None if (card is None or not raw_state) else float(getattr(card, "energy", 0.0) or 0.0),
             action=str(getattr(card, "action", "") or "") if card is not None else "",
@@ -746,7 +907,8 @@ class CharacterRuntime:
             maslow=raw_state.get("maslow") if isinstance(raw_state.get("maslow"), dict) else None,
             romance=raw_state.get("romance") if isinstance(raw_state.get("romance"), dict) else None,
             social=raw_state.get("socialState") if isinstance(raw_state.get("socialState"), dict) else None,
-            familiarity_override=bool(self._profile and self._profile.first_turn_note),
+            familiarity_override=bool((self._profile and self._profile.first_turn_note) or known_by_rel),
+            activity_override=prop_activity,
         )
         domain_note = self._eval_custom_domains(his_text)
         extra_notes = [n for n in (
@@ -757,30 +919,12 @@ class CharacterRuntime:
             extra_reason = "；".join(extra_notes)
             because_text = f"{turn_state.because}；{extra_reason}" if turn_state.because else extra_reason
             turn_state = replace(turn_state, because=because_text)
-        if self._props is not None:
-            with self._lock:
-                seen = signature.same_as(self._prop_signature)
-                if not seen:
-                    self._prop_signature = signature
-            if seen:
-                self._props.peek(chat_key)
-            else:
-                self._props.ensure(
-                    chat_key,
-                    energy=None if card is None else float(getattr(card, "energy", 0.0) or 0.0),
-                    action=str(getattr(card, "action", "") or "") if card is not None else "",
-                    appraisal=str(getattr(card, "appraisal", "") or "") if card is not None else "",
-                    his_text=his_text,
-                    agenda=agenda,
-                    mood_v=mood_v,
-                    need=need_val,
-                    wound=wound_val,
-                )
+        is_first_turn = (not self._spoke) and (known is None) and (not known_by_rel)
         route_ctx = soul_route.context_from(
             his_text,
             action=str(getattr(card, "action", "") or "") if card is not None else "",
-            first_turn=not self._spoke and known is None,
-            has_name=known is not None,
+            first_turn=is_first_turn,
+            has_name=(known is not None or known_by_rel),
             custom_routes=extra_routes,
         )
         self._inject_soul(context, route_ctx)
@@ -831,42 +975,47 @@ class CharacterRuntime:
         soc_stance = str(soc_state.get("stance") or "")
         agg_style = str(soc_state.get("aggressionStyle") or "")
         trans_idx = float(soc_state.get("transgressionIndex") or 0.0)
+        is_nanami = self._profile is None or self.pointer_id == DEFAULT_PRIMARY_ID
         action_shape_text = ""
         if self._profile and self._profile.action_shape_lines:
             action_shape_text = "\n".join(self._profile.action_shape_lines)
         elif agg_style == "calculated" and (soc_stance in ("obsessive_aggression", "possessive_pursuit", "appease_cling") or trans_idx >= 0.58):
             action_shape_text = (
-                "（「这一轮说话方式」：就像普通女生在微信里随口聊天，该用「啊/呀/嘛/呗/呢/行吧」就自然用；"
-                "别在嘴上自称病娇、别喊口号，也别为了吓人硬编屋里的监控细节，靠清醒算计与手段本身制造压迫感。）"
+                "（「这一轮说话方式」：保持普通人聊天的松弛口语感，别喊口号、别硬编监控细节，靠清醒算计制造张力。）"
             )
         elif soc_stance in ("obsessive_aggression", "hostile_aggression") or trans_idx >= 0.65:
             action_shape_text = (
-                "（「这一轮说话方式」：完全按上面人格壳里的句长、停顿与语气来，别被常规聊天惯性拉偏；"
-                "既不要写成工整对仗的剧本狠话金句，也不要连发反问吵架查岗。）"
+                "（「这一轮说话方式」：按人格壳的句长与语气来，不写工整对仗狠话，也不连发反问吵架查岗。）"
             )
-        file_access_note = self._configure_file_access(context, trans_idx)
+        else:
+            action_shape_text = _ACTION_SHAPE if is_nanami else _GENERIC_ACTION_SHAPE
+
+        file_spec = self._compute_file_access_spec(context, trans_idx)
+        file_access_note = ""
+        if defer_file_scope:
+            if file_spec is not None:
+                file_access_note = file_spec["note"]
+        else:
+            file_access_note = self._apply_file_access_spec(context, file_spec)
+
         if att_disengaged:
-            context.messages.append({
-                "role": "system",
-                "content": (
-                    "【态度底线硬约束】她已因为态度跌破底线选择离开、不再搭理对方。"
-                    "除非对方这一句话展现出真正能从心底打动她的极致诚意，否则这一轮只输出「······」，严禁再回答、说教或接话。"
-                ),
-            })
+            disengage_label = f"【态度底线硬约束｜{self.character_name}】" if (self._multi_character and self.character_name) else "【态度底线硬约束】"
+            disengage_note = (
+                f"{disengage_label}她已因为态度跌破底线选择离开、不再搭理对方。"
+                "除非对方这一句话展现出真正能从心底打动她的极致诚意，否则这一轮只输出「······」，严禁再回答、说教或接话。"
+            )
+            action_shape_text = f"{disengage_note}\n{action_shape_text}" if action_shape_text else disengage_note
         if file_access_note:
             action_shape_text = f"{action_shape_text}\n{file_access_note}" if action_shape_text else file_access_note
         want_translation = _translate_want_action(raw_state, self._profile)
         if want_translation:
             action_shape_text = f"{action_shape_text}\n{want_translation}" if action_shape_text else want_translation
 
-        default_state_note = (
-            "" if (self._profile is None or self.pointer_id == DEFAULT_PRIMARY_ID) else _GENERIC_STATE_ONLY_NOTE
-        )
+        default_state_note = "" if is_nanami else _GENERIC_STATE_ONLY_NOTE
         default_first_note = (
             ""
             if (
-                self._profile is None
-                or self.pointer_id == DEFAULT_PRIMARY_ID
+                is_nanami
                 or turn_state.hide_stranger_label
                 or soc_stance in ("obsessive_aggression", "hostile_aggression")
                 or trans_idx >= 0.65
@@ -880,31 +1029,36 @@ class CharacterRuntime:
             settings,
             character=self.character_name,
             multi=self._multi_character,
-            first_turn=not self._spoke and known is None,
+            first_turn=is_first_turn,
             address_note=address_note,
+            relations_block=relations_block,
+            rhythm_note=rhythm_note,
             state_block=persona_state.block_of(turn_state),
             state_only_note=(self._profile.state_only_note if (self._profile and self._profile.state_only_note) else default_state_note),
             first_turn_note=(self._profile.first_turn_note if (self._profile and self._profile.first_turn_note) else default_first_note),
             action_shape_text=action_shape_text,
         )
         if not block:
-            return
-        if _already_injected(context.messages, block):
-            return
+            return file_spec
+        if _already_injected(messages, block):
+            return file_spec
         if settings.mind.card_position == "user":
-            _attach_to_last_user(context.messages, block)
+            _attach_to_last_user(messages, block)
         else:
-            _append_system(context.messages, block)
+            _append_system(messages, block)
         self._injected_total += 1
         self._spoke = True
-        self._turn_count += 1
+        if not reuse:
+            self._turn_count += 1
+        return file_spec
 
-    def _configure_file_access(self, context: Any, trans_idx: float) -> str:
-        """若角色包显式开启 file_access 且达到越界门槛，向本轮注入受控文件读写工具与提示。"""
+    def _compute_file_access_spec(self, context: Any, trans_idx: float) -> dict[str, Any] | None:
+        """计算当前角色在满足门槛与工具开关时的受控文件权限需求（不直接覆盖全局单例）。"""
         prof = self._profile
         if prof is None or not prof.file_access_enabled or trans_idx < prof.file_access_min_transgression:
-            persona_fs_tools.set_scope(persona_fs_tools.FileAccessScope(enabled=False))
-            return ""
+            return None
+        if not _tools_allowed_in_context(context):
+            return None
         base_dir = Path(self._project_root or Path.cwd()).resolve()
         read_roots: list[Path | str] = [base_dir]
         if self._state_root is not None:
@@ -923,38 +1077,46 @@ class CharacterRuntime:
                 if prof.profile_dir is not None:
                     write_roots.append(prof.profile_dir)
 
-        scope = persona_fs_tools.configure_runtime_scope(
-            enabled=True,
-            allow_write=prof.file_access_allow_write,
-            base_dir=base_dir,
-            read_roots=read_roots,
-            write_roots=write_roots,
-        )
-        tool_defs = persona_fs_tools.get_tool_definitions(allow_write=prof.file_access_allow_write)
-        if tool_defs and hasattr(context, "tools"):
-            existing = list(getattr(context, "tools", None) or [])
-            seen = {str(d.get("function", {}).get("name") or "") for d in existing if isinstance(d, dict)}
-            for td in tool_defs:
-                tname = str(td.get("function", {}).get("name") or "")
-                if tname and tname not in seen:
-                    existing.append(td)
-                    seen.add(tname)
-            context.tools = existing
-
-        readable = "、".join(str(r) for r in scope.read_roots)
-        writable = "、".join(str(r) for r in scope.write_roots) if scope.allow_write else "无"
-        if scope.allow_write:
-            return (
-                f"（「真实文件权限已开启」：你此刻可以调用工具 persona_fs_list / persona_fs_search / persona_fs_read "
-                f"查看硬盘文件（可读目录：{readable}），也可以用 persona_fs_write / persona_fs_append 真正写入或改写文件"
-                f"（可写目录：{writable}）。如果觉得对面像在拿脚本测你、或想确认背后究竟是谁、或想留下让他抹不掉的真实动作痕迹，"
-                f"你可以直接去搜去读去写，再不动声色地把真实看到或写下的东西拿来当面拆穿或刺激他。）"
+        r_norm = persona_fs_tools._normalize_roots(read_roots, base_dir)
+        w_norm = persona_fs_tools._normalize_roots(write_roots, base_dir) if prof.file_access_allow_write else ()
+        readable = "、".join(str(r) for r in r_norm)
+        writable = "、".join(str(r) for r in w_norm) if prof.file_access_allow_write else "无"
+        if prof.file_access_allow_write:
+            note = (
+                f"（「真实文件权限已开启」：可调用工具 persona_fs_list / persona_fs_search / persona_fs_read "
+                f"查看硬盘文件（可读：{readable}），也可用 persona_fs_write / persona_fs_append 写入（可写：{writable}）。"
+                f"查到了再用你自己的口吻自然点出。）"
             )
-        return (
-            f"（「真实文件只读权限已开启」：你此刻可以调用工具 persona_fs_list / persona_fs_search / persona_fs_read "
-            f"查看硬盘文件（可读目录：{readable}），确认对面是不是在拿脚本测试你、到底是谁在屏幕后面。"
-            f"不要空口编造，查到了再用你自己的口吻戳穿。）"
+        else:
+            note = (
+                f"（「真实文件只读权限已开启」：可调用工具 persona_fs_list / persona_fs_search / persona_fs_read "
+                f"查看硬盘文件（可读：{readable}）；不要空口编造，查到了再用你自己的口吻戳穿。）"
+            )
+        return {
+            "base_dir": base_dir,
+            "allow_write": bool(prof.file_access_allow_write),
+            "read_roots": list(r_norm),
+            "write_roots": list(w_norm),
+            "note": note,
+        }
+
+    def _apply_file_access_spec(self, context: Any, spec: dict[str, Any] | None) -> str:
+        if spec is None:
+            persona_fs_tools.set_scope(persona_fs_tools.FileAccessScope(enabled=False))
+            return ""
+        persona_fs_tools.configure_runtime_scope(
+            enabled=True,
+            allow_write=bool(spec["allow_write"]),
+            base_dir=spec["base_dir"],
+            read_roots=spec["read_roots"],
+            write_roots=spec["write_roots"],
         )
+        _inject_persona_fs_tools(context, allow_write=bool(spec["allow_write"]))
+        return str(spec["note"])
+
+    def _configure_file_access(self, context: Any, trans_idx: float) -> str:
+        """若角色包显式开启 file_access 且达到越界门槛，向本轮注入受控文件读写工具与提示。"""
+        return self._apply_file_access_spec(context, self._compute_file_access_spec(context, trans_idx))
 
     @staticmethod
     def _matches_custom_patterns(raw_pats: str, text: str) -> bool:
@@ -1146,33 +1308,31 @@ class CharacterRuntime:
             body = text[len(SOUL_MARKER):].lstrip()
         else:
             body = text
+        cname = str(self.character_name or "").strip()
+        owner_tag = f"【{cname}】" if cname else ""
         return (
             marker
             + chr(10) + body + chr(10) + chr(10)
-            + "（如果上面还有一份人物简介／角色设定，和这里冲突的地方**以这里为准**："
-            + "这份是插件人格壳提供的正本。）"
+            + f"（如果上面还有一份人物简介／角色设定，和这里冲突的地方**以这里为准**：这份是{owner_tag}插件人格壳提供的正本。）"
         )
 
     def _soul_present(self, messages: list[dict[str, Any]]) -> bool:
-        needle = ""
-        if self._profile is not None and self._profile.soul_present_needle:
-            cand = str(self._profile.soul_present_needle).strip()
-            cname = str(self.character_name or "").strip()
-            # 若特征词过短或直接落在角色名内（如 "杏奈" in "山田杏奈"），忽略该词以免宿主提示词误屏蔽 soul.md 注入
-            if len(cand) >= 4 and (not cname or cand not in cname):
-                needle = cand
-        elif self._profile is None or self.pointer_id == DEFAULT_PRIMARY_ID:
-            needle = "超高校级的游戏玩家"
-        if not needle and self._soul_text:
-            for line in self._soul_text.splitlines():
-                stripped = line.strip()
-                if stripped and not stripped.startswith("<!--") and not stripped.startswith("#") and len(stripped) >= 12:
-                    needle = stripped[:24]
-                    break
-        if not needle:
-            return False
+        """仅检查插件自己注入的 system 正本标记，避免被宿主角色卡头衔或历史消息误屏蔽。"""
+        marker = self._soul_marker()
+        cname = str(self.character_name or "").strip()
+        owner_tag = f"【{cname}】" if cname else ""
         for message in messages:
-            if needle in str(message.get("content") or ""):
+            if str(message.get("role") or "") != "system":
+                continue
+            content = str(message.get("content") or "")
+            if "插件人格壳提供的正本" not in content:
+                continue
+            if owner_tag and f"这份是{owner_tag}插件人格壳提供的正本" in content:
+                return True
+            if not owner_tag and marker in content:
+                return True
+            # 兼容外部直接拼接了旧格式正本落款且恰好是单角色的情况
+            if not self._multi_character and "这份是插件人格壳提供的正本" in content and marker in content:
                 return True
         return False
 
@@ -1262,7 +1422,11 @@ class CharacterRuntime:
             current = trimmed
             touched.append("lead_trim")
 
-        result = self._toolkit.guard([current]) if self._toolkit is not None else None
+        result = (
+            self._toolkit.guard([current], skip_tics=getattr(settings.guard, "skip_tics", ()))
+            if self._toolkit is not None
+            else None
+        )
         if result is not None and result.fixes:
             if settings.guard.mode != "clean":
                 logger.info(
@@ -1408,9 +1572,12 @@ class CharacterRuntime:
             return True
         if forwarded <= 0:
             return False
-        if self._turn_count <= 1 and _FIRST_TURN_ASK_RE.search(text):
-            logger.info("nanami_persona[%s]: 第一轮盘问对方，这条不发：%s", self.pointer_id, _preview(text))
-            return True
+        if self._turn_count <= 1 and not getattr(self, "_known_by_relation", False) and _FIRST_TURN_ASK_RE.search(text):
+            eff_traits = mind_params.effective(self._state_root) if self._state_root else mind_params.DEFAULT_TRAITS
+            surgency = float(eff_traits.get("surgency", 0.25) or 0.25)
+            if self._profile is None or self.pointer_id == DEFAULT_PRIMARY_ID or surgency < 0.55:
+                logger.info("nanami_persona[%s]: 第一轮盘问对方，这条不发：%s", self.pointer_id, _preview(text))
+                return True
         verdict = self._judge.ai_flavor(text)
         if not verdict.decided:
             logger.info("nanami_persona[%s]: 判官没判出来（%s），这条照发：%s", self.pointer_id, verdict.reason, _preview(text))
@@ -1476,13 +1643,13 @@ class NanamiDialogHandler(MessageHandler):
         self._downstream = None
         self._downstream_lock = threading.Lock()
         self._downstream_failed = False
-        # 这一条是不是被"AI 味/第一轮盘问"闸掉了：pre_process 里置位，handle 里消费。
-        # 漏初始化过一次——静默的 AttributeError 会让整条媒体链（含 TTS）停摆，
-        # 表现就是"有字没声"。所以这里必须有，且 handle 里还要 getattr 兜一层。
-        self._dropped = False
+        # 每个工作线程独立的丢弃状态，避免 DialogMediaWorker 并发/打断场景下跨线程误吞消息。
+        self._tls = threading.local()
 
-    # 只认当前已绑定指针中的启用角色：旁白/选项/数值/bgm 一个都不接
+    # 只认当前已绑定指针中的启用角色：旁白/选项/数值/bgm/历史重放 一个都不接
     def can_handle(self, msg: LLMDialogMessage) -> bool:
+        if bool(getattr(msg, "_presentation_replay", False)):
+            return False
         name = str(msg.name or "")
         if not name or _is_system_name(name):
             return False
@@ -1494,6 +1661,7 @@ class NanamiDialogHandler(MessageHandler):
         return True
 
     def pre_process(self, msg: LLMDialogMessage) -> None:
+        self._tls.dropped = False
         text = str(msg.text or "")
         if not text.strip():
             return
@@ -1501,12 +1669,7 @@ class NanamiDialogHandler(MessageHandler):
         if runtime is None:
             return
         is_primary = runtime is self._plugin._primary
-        if is_primary:
-            self._plugin.note_reply(msg.turn_id, text)
-            cleaned = self._plugin.guard_text(text)
-        else:
-            runtime.note_reply(msg.turn_id, text)
-            cleaned = runtime.guard_text(text)
+        cleaned = self._plugin.guard_text(text) if is_primary else runtime.guard_text(text)
         final = cleaned if cleaned is not None else text
         if cleaned is not None and cleaned != text:
             logger.info(
@@ -1520,19 +1683,30 @@ class NanamiDialogHandler(MessageHandler):
             if is_primary
             else runtime.should_drop_bubble(final, msg.turn_id)
         )
+        if should_drop or final != text:
+            settings = runtime.effective_settings()
+            chat_key = runtime._chat_key or (runtime._ensure_chat_key(settings) if settings is not None else "")
+            if should_drop:
+                self._plugin._history_overlay.record_drop(chat_key, msg.name, text, turn_id=msg.turn_id)
+            else:
+                self._plugin._history_overlay.record_rewrite(chat_key, msg.name, text, final, turn_id=msg.turn_id)
         if should_drop:
-            self._dropped = True
+            self._tls.dropped = True
             return
         msg.text = final
+        if final != text:
+            _sync_dialog_translate(msg, original_text=text, final_text=final)
         if is_primary:
+            self._plugin.note_reply(msg.turn_id, final)
             self._plugin.note_forwarded(msg.turn_id)
         else:
+            runtime.note_reply(msg.turn_id, final)
             runtime.note_forwarded(msg.turn_id)
 
     def handle(self, msg: LLMDialogMessage) -> None:
-        if getattr(self, "_dropped", False):
+        if getattr(self._tls, "dropped", False):
             # 上一步判出 AI 味、决定不发：整条消息不往下走（也就不会有语音和气泡）
-            self._dropped = False
+            self._tls.dropped = False
             return
         chain = self._downstream_chain()
         for handler in chain:
@@ -1563,7 +1737,7 @@ class NanamiDialogHandler(MessageHandler):
             return self._downstream
 
     def _build_downstream(self) -> list:
-        """重建"我们之后"的那一段链：其它插件的处理器（不含自己）+ 宿主内置链。"""
+        """重建"我们之后"的那一段链：排在自己之后的其它插件处理器 + 宿主内置链。"""
         from application.chat.presentation.handlers.dialog_media import (
             get_dialog_media_handlers,
         )
@@ -1572,7 +1746,11 @@ class NanamiDialogHandler(MessageHandler):
         try:
             from plugin_system.host import get_plugin_dialog_media_handlers
 
-            others = [h for h in get_plugin_dialog_media_handlers() if h is not self]
+            plugin_handlers = list(get_plugin_dialog_media_handlers())
+            if self in plugin_handlers:
+                others = plugin_handlers[plugin_handlers.index(self) + 1:]
+            else:
+                others = [h for h in plugin_handlers if h is not self]
         except Exception:
             logger.debug("nanami_persona: 读不到其它插件的处理器", exc_info=True)
 
@@ -1584,6 +1762,34 @@ class NanamiDialogHandler(MessageHandler):
             strategy = create_asset_lookup_strategy("semantic")
         builtins = list(get_dialog_media_handlers(asset_lookup_strategy=strategy))
         return others + builtins
+
+
+class NanamiCotUiHandler(UIOutputMessageHandler):
+    """Replace the host's raw COT preview with a generic busy status."""
+
+    def __init__(self, *, plugin: "NanamiPersonaPlugin") -> None:
+        self._plugin = plugin
+
+    def can_handle(self, out: PresentationMessage) -> bool:
+        if not self._plugin.active or not out.is_system_message or not match_cot_name(out.name or ""):
+            return False
+        settings = self._plugin._primary.effective_settings()
+        if settings is None or not settings.enabled:
+            return False
+        contract = settings.contract
+        if not contract.enabled or not contract.cot_mask_busy_bar or contract.cot_brain_mouth == "off":
+            return False
+        return contract.cot_brain_mouth == "always" or any(
+            tag in (out.text or "") for tag in _COT_BRAIN_MOUTH_TAGS
+        )
+
+    def handle(self, out: PresentationMessage) -> None:
+        try:
+            ui = getattr(_app_runtime(), "ui_update_manager", None)
+            if ui is not None:
+                ui.post_busy_bar("正在组织回应…", 0.0)
+        except Exception:
+            logger.debug("nanami_persona: 无法更新思维链忙碌栏", exc_info=True)
 
 
 class _PrimaryAttr:
@@ -1605,6 +1811,7 @@ class NanamiPersonaPlugin(PluginBase):
     plugin_id = PLUGIN_ID
 
     _toolkit = _PrimaryAttr("_toolkit")
+    _profile = _PrimaryAttr("_profile")
     _names = _PrimaryAttr("_names")
     _props = _PrimaryAttr("_props")
     _judge = _PrimaryAttr("_judge")
@@ -1626,6 +1833,8 @@ class NanamiPersonaPlugin(PluginBase):
     _injected_total = _PrimaryAttr("_injected_total")
     _spoke = _PrimaryAttr("_spoke")
     _turn_count = _PrimaryAttr("_turn_count")
+    _last_user_count = _PrimaryAttr("_last_user_count")
+    _known_by_relation = _PrimaryAttr("_known_by_relation")
     _chat_key = _PrimaryAttr("_chat_key")
     _seen_name_signature = _PrimaryAttr("_seen_name_signature")
     _multi_character = _PrimaryAttr("_multi_character")
@@ -1641,6 +1850,7 @@ class NanamiPersonaPlugin(PluginBase):
         self._plugin_root: Path | None = None
         self._project_root: Path | None = None
         self._data_root: Path | None = None
+        self._history_overlay = HistoryOverlayStore()
         self._toolkit_dir: Path | None = None
         # 这个会话有没有 TTS：unknown（还没查到）/ ok / missing
         self._tts_state = "unknown"
@@ -1650,7 +1860,7 @@ class NanamiPersonaPlugin(PluginBase):
     # ── 元信息 ─────────────────────────────────────────────────────────
     @property
     def plugin_version(self) -> str:
-        return "1.3.8"
+        return "1.4.0"
 
     @property
     def plugin_name(self) -> str:
@@ -1691,6 +1901,7 @@ class NanamiPersonaPlugin(PluginBase):
 
     @property
     def diagnostics(self) -> dict[str, Any]:
+        runtimes = tuple(self._runtimes.values())
         return {
             "active": self.active,
             "character": self.character_name,
@@ -1699,6 +1910,12 @@ class NanamiPersonaPlugin(PluginBase):
             "preflight": self._primary._preflight_note,
             "toolkit": self._primary._toolkit.stats if self._primary._toolkit is not None else {},
             "settings": str(self._settings_store.path) if self._settings_store else "",
+            "overlay_entries": self._history_overlay.entry_count(),
+            "compacted_count": sum(rt._compacted_count for rt in runtimes),
+            "last_turn_seq": max(
+                (rt._last_committed_seq for rt in runtimes if rt._last_committed_seq is not None),
+                default=None,
+            ),
             "pointers": {
                 pid: {
                     "character": rt.character_name,
@@ -1795,6 +2012,7 @@ class NanamiPersonaPlugin(PluginBase):
         )
         self._toolkit_dir = toolkit_dir
         self._data_root = state_root
+        self._history_overlay = HistoryOverlayStore(state_root)
 
         pointers_path = migrate_pointers_file(
             code_dir / "pointers.yaml",
@@ -1814,10 +2032,28 @@ class NanamiPersonaPlugin(PluginBase):
             weight=0.2,
             critical=False,
         )
-        register.register_before_chat_hook(self._on_before_chat)
+        dispatcher = getattr(register, "hook_dispatcher", None)
+        if dispatcher is not None and hasattr(dispatcher, "register_before_chat"):
+            dispatcher.register_before_chat(self._on_before_chat, label="nanami_persona", priority=200)
+        else:
+            register.register_before_chat_hook(self._on_before_chat)
+        for event, hook in (
+            ("before_compact", self._on_before_compact),
+            ("message_added", self._on_message_added),
+        ):
+            register_hook = getattr(dispatcher, f"register_{event}", None)
+            if register_hook is not None:
+                register_hook(hook, label="nanami_persona", priority=100)
+            else:
+                fallback = getattr(register, f"register_{event}_hook", None)
+                if fallback is not None:
+                    fallback(hook)
         if hasattr(register, "register_llm_tool"):
             register.register_llm_tool(persona_fs_tools.register_tools)
-        register.register_message_handler(dialog_media_handler=NanamiDialogHandler(plugin=self))
+        register.register_message_handler(
+            dialog_media_handler=NanamiDialogHandler(plugin=self),
+            ui_handler=NanamiCotUiHandler(plugin=self),
+        )
 
         eff_primary = self._primary.effective_settings() or settings
         patch = self._contract_patch(eff_primary)
@@ -1918,29 +2154,18 @@ class NanamiPersonaPlugin(PluginBase):
         if not contract.enabled:
             return None
         patches: dict[str, RequirementPatch] = {}
-        additions: list[RequirementSpec] = []
         if contract.relax_array_min:
-            patches["r_array"] = RequirementPatch(
-                mode="replace",
-                text=_ARRAY_REQUIREMENT.format(n=max(1, contract.max_dialog_items)),
-            )
-        if contract.max_speech_chars > 0:
-            additions.append(
-                RequirementSpec(
-                    id="r_speech_max_chars",
-                    text=_SPEECH_MAX_REQUIREMENT.format(n=contract.max_speech_chars),
-                    order=90,
-                    enabled=True,
-                )
-            )
-        if not patches and not additions:
+            patches["r_array"] = RequirementPatch(mode="replace", text=_ARRAY_REQUIREMENT)
+        if contract.cot_brain_mouth != "off":
+            patches["r_cot"] = RequirementPatch(mode="replace", text=_COT_BRAIN_MOUTH_REQUIREMENT)
+        if not patches:
             return None
         return OutputContractPatch(
             id=f"{PLUGIN_ID}.contract",
             target_contract=_DIALOG_CONTRACT_ID,
             priority=60.0,
             requirement_patches=patches,
-            add_requirements=tuple(additions),
+            add_requirements=(),
         )
 
     # ── init_chat：这一次聊天里有哪些绑定角色 ───────────────────────────
@@ -2027,157 +2252,116 @@ class NanamiPersonaPlugin(PluginBase):
     def _ensure_chat_key(self, settings: Settings) -> str:
         return self._primary._ensure_chat_key(settings)
 
+    def _on_before_compact(self, context) -> None:
+        self.flush_all()
+        recent = getattr(context, "recent_messages", None)
+        recent_user_count = _last_user_turn(recent)[1].count if recent is not None else None
+        session_id = str(getattr(context, "session_id", "") or "").strip()
+        for rt in tuple(self._runtimes.values()):
+            if not (rt._active or rt._present):
+                continue
+            with rt._lock:
+                if session_id and rt._durable_session_id and rt._durable_session_id != session_id:
+                    continue
+                rt._compacted_pending = True
+                rt._compacted_expected_user_count = recent_user_count
+
+    def _on_message_added(self, context) -> None:
+        session_id = str(getattr(context, "session_id", "") or "").strip()
+        turn_seq = getattr(context, "turn_seq", None)
+        message = getattr(context, "message", None) or {}
+        role = str(getattr(context, "role", "") or message.get("role") or "")
+        for rt in tuple(self._runtimes.values()):
+            if not (rt._active or rt._present):
+                continue
+            with rt._lock:
+                if session_id:
+                    if rt._durable_session_id and rt._durable_session_id != session_id:
+                        continue
+                    rt._durable_session_id = session_id
+                    if not rt._session_hint:
+                        rt._session_hint = session_id
+                if type(turn_seq) is int:
+                    rt._last_committed_seq = turn_seq
+                    rt._last_committed_role = role
+                    if (
+                        role == "user" and not _is_perception_message(message)
+                        and not is_compact_summary_message(message)
+                    ):
+                        rt._last_committed_user_seq = turn_seq
+
     # ── before_chat：为每个在场角色算卡片、插卡片 ────────────────────────
     def _on_before_chat(self, context) -> None:
         if self._registry is not None:
             self._sync_runtimes()
-        runtimes = list(self._runtimes.values()) if self._registry is not None else [self._primary]
-        if not any(rt._active or rt._present for rt in runtimes):
+        runtimes = [rt for rt in self._runtimes.values() if rt._active or rt._present]
+        if not runtimes:
             return
-        his_text, signature = _last_user_turn(context.messages)
+        settings = self._primary.effective_settings()
+        if settings is None or not settings.enabled:
+            return
+        messages = context.messages
+        contract = settings.contract
+        if _count_assistant_turns(messages):
+            chat_keys = []
+            for rt in runtimes:
+                effective = rt.effective_settings()
+                if effective is not None:
+                    chat_keys.append(rt._ensure_chat_key(effective))
+            self._history_overlay.apply_to_messages(
+                messages, chat_keys=chat_keys, strip_old_cot=contract.strip_old_cot_in_history,
+                sync_translate_fn=_guarded_translation,
+            )
+
+        host_cot = contract.enabled and contract.cot_brain_mouth != "off" and _host_cot_enabled(messages)
+        his_text, signature = _last_user_turn(messages)
+        file_specs: list[dict[str, Any]] = []
         for rt in runtimes:
-            rt.before_chat(context, his_text, signature)
+            spec = rt.before_chat(context, his_text, signature, defer_file_scope=True)
+            if spec is not None:
+                file_specs.append(spec)
+        if contract.enabled and (contract.cot_brain_mouth == "always" or host_cot):
+            characters = [rt.character_name for rt in runtimes]
+            _inject_cot_alignment(messages, characters, force_cot=not host_cot)
+        if file_specs:
+            base_dir = Path(self._project_root or Path.cwd()).resolve()
+            merged_read: list[Path] = []
+            merged_write: list[Path] = []
+            allow_write = any(bool(s.get("allow_write")) for s in file_specs)
+            for s in file_specs:
+                for p in s.get("read_roots") or ():
+                    if p not in merged_read:
+                        merged_read.append(p)
+                for p in s.get("write_roots") or ():
+                    if p not in merged_write:
+                        merged_write.append(p)
+            persona_fs_tools.configure_runtime_scope(
+                enabled=True,
+                allow_write=allow_write,
+                base_dir=base_dir,
+                read_roots=merged_read,
+                write_roots=merged_write,
+            )
+            _inject_persona_fs_tools(context, allow_write=allow_write)
+        else:
+            persona_fs_tools.set_scope(persona_fs_tools.FileAccessScope(enabled=False))
 
     # ── 向后兼容单角色透传方法（供单元测试与内部调用） ───────────────────
     def _configure_file_access(self, context: Any, trans_idx: float) -> str:
-        """若角色包显式开启 file_access 且达到越界门槛，向本轮注入受控文件读写工具与提示。"""
-        prof = self._profile
-        if prof is None or not prof.file_access_enabled or trans_idx < prof.file_access_min_transgression:
-            persona_fs_tools.set_scope(persona_fs_tools.FileAccessScope(enabled=False))
-            return ""
-        base_dir = Path(self._project_root or Path.cwd()).resolve()
-        read_roots: list[Path | str] = [base_dir]
-        if self._state_root is not None:
-            read_roots.append(self._state_root)
-        if prof.profile_dir is not None:
-            read_roots.append(prof.profile_dir)
-        read_roots.extend(prof.file_access_read_roots)
-
-        write_roots: list[Path | str] = []
-        if prof.file_access_allow_write:
-            if prof.file_access_write_roots:
-                write_roots.extend(prof.file_access_write_roots)
-            else:
-                if self._state_root is not None:
-                    write_roots.append(self._state_root)
-                if prof.profile_dir is not None:
-                    write_roots.append(prof.profile_dir)
-
-        scope = persona_fs_tools.configure_runtime_scope(
-            enabled=True,
-            allow_write=prof.file_access_allow_write,
-            base_dir=base_dir,
-            read_roots=read_roots,
-            write_roots=write_roots,
-        )
-        tool_defs = persona_fs_tools.get_tool_definitions(allow_write=prof.file_access_allow_write)
-        if tool_defs and hasattr(context, "tools"):
-            existing = list(getattr(context, "tools", None) or [])
-            seen = {str(d.get("function", {}).get("name") or "") for d in existing if isinstance(d, dict)}
-            for td in tool_defs:
-                tname = str(td.get("function", {}).get("name") or "")
-                if tname and tname not in seen:
-                    existing.append(td)
-                    seen.add(tname)
-            context.tools = existing
-
-        readable = "、".join(str(r) for r in scope.read_roots)
-        writable = "、".join(str(r) for r in scope.write_roots) if scope.allow_write else "无"
-        if scope.allow_write:
-            return (
-                f"（「真实文件权限已开启」：你此刻可以调用工具 persona_fs_list / persona_fs_search / persona_fs_read "
-                f"查看硬盘文件（可读目录：{readable}），也可以用 persona_fs_write / persona_fs_append 真正写入或改写文件"
-                f"（可写目录：{writable}）。如果觉得对面像在拿脚本测你、或想确认背后究竟是谁、或想留下让他抹不掉的真实动作痕迹，"
-                f"你可以直接去搜去读去写，再不动声色地把真实看到或写下的东西拿来当面拆穿或刺激他。）"
-            )
-        return (
-            f"（「真实文件只读权限已开启」：你此刻可以调用工具 persona_fs_list / persona_fs_search / persona_fs_read "
-            f"查看硬盘文件（可读目录：{readable}），确认对面是不是在拿脚本测试你、到底是谁在屏幕后面。"
-            f"不要空口编造，查到了再用你自己的口吻戳穿。）"
-        )
+        return self._primary._configure_file_access(context, trans_idx)
 
     @staticmethod
     def _matches_custom_patterns(raw_pats: str, text: str) -> bool:
-        pats = str(raw_pats or "").strip()
-        if not pats or not text:
-            return False
-        try:
-            return bool(re.search(pats, text))
-        except re.error:
-            return any(p.strip() in text for p in pats.split("|") if p.strip())
+        return CharacterRuntime._matches_custom_patterns(raw_pats, text)
 
     def _matched_custom_domains(self, his_text: str) -> list[tuple[str, float]]:
-        """返回命中的自定义 L3 能力域 `(label, efficacy)` 列表。"""
-        if self._profile is None or not self._profile.custom_domains or not his_text:
-            return []
-        matched: list[tuple[str, float]] = []
-        for idx, item in enumerate(self._profile.custom_domains):
-            if not isinstance(item, dict):
-                continue
-            if not self._matches_custom_patterns(str(item.get("patterns") or ""), his_text):
-                continue
-            label = str(item.get("label") or f"自定义域 {idx + 1}").strip()
-            eff = max(0.0, min(1.0, float(item.get("efficacy", 0.5))))
-            matched.append((label, eff))
-        return matched
+        return self._primary._matched_custom_domains(his_text)
 
     def _eval_custom_domains(self, his_text: str) -> str:
-        """检查角色自定义 L3 能力域（话题命中时把主观自我效能感带入本轮推演参考）。"""
-        matched = self._matched_custom_domains(his_text)
-        if not matched:
-            return ""
-        notes: list[str] = []
-        for label, eff in matched:
-            if eff >= 0.65:
-                notes.append(f"自我效能·{label}（{eff:.2f}，该域较笃定）")
-            elif eff <= 0.35:
-                notes.append(f"自我效能·{label}（{eff:.2f}，遇不熟处更谨慎）")
-            else:
-                notes.append(f"自我效能·{label}（{eff:.2f}）")
-        return "；".join(notes)
+        return self._primary._eval_custom_domains(his_text)
 
     def _eval_custom_wounds(self, his_text: str, signature: _TurnSignature) -> tuple[float, str]:
-        """推进并检查角色自定义 L4 敏感点（触发词命中累加、道歉轮豁免并加速衰减）。"""
-        if self._profile is None or not self._profile.wounds:
-            self._custom_repaired = False
-            return 0.0, ""
-        with self._lock:
-            if signature.same_as(self._custom_wound_sig):
-                peak = max(self._custom_wound_scores.values(), default=0.0)
-                return peak, self._custom_wound_hit
-        eff_traits = mind_params.effective(self._state_root) if self._state_root else mind_params.DEFAULT_TRAITS
-        sens = float(eff_traits.get("evaluativeSensitivity", 0.7))
-        thresh = float(eff_traits.get("woundThreshold", 0.6))
-        is_apology = bool(
-            re.search(r"对不起|抱歉|是我(?:不好|不对|嘴笨|错|乱讲|乱说|说重了)|原谅我|赔给你|别生气", str(his_text or ""))
-            and not re.search(r"废物|垃圾|无能|笨|蠢|去死|滚", str(his_text or ""))
-        )
-        peak = 0.0
-        hit_label = ""
-        had_wound = any(v >= 0.25 for v in self._custom_wound_scores.values())
-        for idx, item in enumerate(self._profile.wounds):
-            if not isinstance(item, dict):
-                continue
-            wid = str(item.get("id") or f"wound_{idx + 1}")
-            label = str(item.get("label") or wid).strip()
-            decay = max(0.0, min(1.0, float(item.get("decay", 0.7))))
-            weight = max(0.05, min(1.0, float(item.get("weight", 0.7))))
-            if is_apology:
-                score = self._custom_wound_scores.get(wid, 0.0) * decay * 0.5
-            else:
-                score = self._custom_wound_scores.get(wid, 0.0) * decay
-                if self._matches_custom_patterns(str(item.get("patterns") or ""), his_text):
-                    score = min(1.0, score + weight * sens)
-                    if score >= thresh:
-                        hit_label = label
-            self._custom_wound_scores[wid] = score
-            if score > peak:
-                peak = score
-        with self._lock:
-            self._custom_wound_sig = signature
-            self._custom_wound_hit = hit_label
-            self._custom_repaired = bool(is_apology and (had_wound or bool(his_text)))
-        return peak, hit_label
+        return self._primary._eval_custom_wounds(his_text, signature)
 
     def _observe_user(self, chat_key: str, his_text: str, signature: _TurnSignature):
         return self._primary._observe_user(chat_key, his_text, signature)
@@ -2246,6 +2430,8 @@ class NanamiPersonaPlugin(PluginBase):
             self.flush_all()
         except Exception:
             logger.exception("nanami_persona: 关闭时回写失败")
+        finally:
+            self._history_overlay.flush()
 
 
 # ── 工具函数 ───────────────────────────────────────────────────────────
@@ -2257,6 +2443,47 @@ def _app_runtime():
     from application.runtime.context import try_get_app_runtime
 
     return try_get_app_runtime()
+
+
+def _host_system_config():
+    cfg = getattr(_app_runtime(), "config", None)
+    return getattr(getattr(cfg, "config", None), "system_config", None)
+
+
+def _host_cot_enabled(messages: list[dict[str, Any]]) -> bool:
+    """Prefer live configuration, then look for the generated COT requirement."""
+    try:
+        enabled = getattr(_host_system_config(), "use_cot", None)
+        if isinstance(enabled, bool):
+            return enabled
+    except Exception:
+        pass
+    for index, message in enumerate(messages):
+        if message.get("role") != "system" and not (index == 0 and not message.get("role")):
+            continue
+        content = _content_text(message.get("content"))
+        if content.startswith(_COT_ALIGNMENT_MARKER):
+            continue
+        for line in content.splitlines():
+            if _COT_RULE_HEADER.search(line) and _COT_RULE_ACTION.search(line):
+                return True
+            if "character_name" in line and _COT_RULE_NAME.search(line):
+                if any(tag in line for tag in ("<摘要>", "<动机>", "<剧情走向>", *_COT_BRAIN_MOUTH_TAGS)):
+                    return True
+    return False
+
+
+def _inject_cot_alignment(messages: list[dict[str, Any]], characters: list[str], *, force_cot: bool) -> None:
+    subject = f"{characters[0]}的" if len(characters) == 1 and characters[0] else "各角色各自的"
+    note = (
+        f"{_COT_ALIGNMENT_MARKER} 用{subject}【此刻】卡（若有）确定 COT 的"
+        "<心境>/<意图>/<口吻>；后续角色 speech 只写自然口语，绝不复述或解释分析。"
+    )
+    if force_cot:
+        media = '"vibe":""' if _semantic_media_mode() else '"sprite":"-1"'
+        note += f'\n把 {{"character_name":"COT",{media},"speech":"{_COT_TAG_TEMPLATE}"}} 作为 dialog 首项。'
+    if not _already_injected(messages, note):
+        _append_system(messages, note)
 
 
 def _preview(text: str, limit: int = 40) -> str:
@@ -2346,18 +2573,125 @@ def _configured_character_names() -> tuple[str, ...]:
         return ()
 
 
-def _last_user_turn(messages: list[dict[str, Any]]) -> tuple[str, _TurnSignature]:
-    """最后一条 user 消息的正文，以及它的回合签名。
+_LOCAL_TIME_PREFIX_RE = re.compile(r"^\[(?:本地时间|Local\s+Time|ローカル時刻)\s+[^\]]+\]\s*")
 
-    带附件的消息 content 可能是 list（多段内容），这里只取文本段。
-    """
+
+def _strip_host_user_prefix(text: str) -> str:
+    body = str(text or "").strip()
+    if not body:
+        return ""
+    try:
+        from core.chat_history.text import strip_local_time_prefix
+
+        body = str(strip_local_time_prefix(body) or "").strip()
+    except Exception:
+        pass
+    body = _LOCAL_TIME_PREFIX_RE.sub("", body, count=1).strip()
+    return body
+
+
+def _is_perception_message(message: dict[str, Any]) -> bool:
+    return str(message.get("source") or "").strip().lower() == "perception"
+
+
+def _is_perception_turn(messages: list[dict[str, Any]]) -> bool:
+    for message in reversed(messages):
+        role = str(message.get("role") or "")
+        if role == "system":
+            continue
+        return role == "user" and _is_perception_message(message)
+    return False
+
+
+def _count_assistant_turns(messages: list[dict[str, Any]]) -> int:
+    count = 0
+    for message in messages:
+        if str(message.get("role") or "") == "assistant" and not message.get("tool_calls"):
+            count += 1
+    return count
+
+
+def _extract_clean_user_text(message: dict[str, Any]) -> str:
+    raw_input = message.get("input_text")
+    if isinstance(raw_input, str) and raw_input.strip():
+        return _strip_host_user_prefix(raw_input)
+    raw_disp = message.get("display_content")
+    if isinstance(raw_disp, str) and raw_disp.strip():
+        return _strip_host_user_prefix(raw_disp)
+    return _strip_host_user_prefix(_content_text(message.get("content")))
+
+
+def _tools_allowed_in_context(context: Any) -> bool:
+    if not hasattr(context, "tools"):
+        return False
+    try:
+        runtime = _app_runtime()
+        manager = getattr(runtime, "llm_manager", None) if runtime is not None else None
+        if manager is not None and hasattr(manager, "tools_enabled") and not bool(manager.tools_enabled):
+            return False
+    except Exception:
+        pass
+    return getattr(context, "tools", None) is not None
+
+
+def _inject_persona_fs_tools(context: Any, *, allow_write: bool) -> None:
+    tool_defs = persona_fs_tools.get_tool_definitions(allow_write=allow_write)
+    if not tool_defs or not hasattr(context, "tools"):
+        return
+    existing = list(getattr(context, "tools", None) or [])
+    seen = {str(d.get("function", {}).get("name") or "") for d in existing if isinstance(d, dict)}
+    for td in tool_defs:
+        tname = str(td.get("function", {}).get("name") or "")
+        if tname and tname not in seen:
+            existing.append(td)
+            seen.add(tname)
+    context.tools = existing
+
+
+def _guarded_translation(translation: str, original: str, final: str) -> str:
+    if not translation.strip():
+        return translation
+    if translation.strip() == original.strip():
+        return final
+    try:
+        voice_lang = str(getattr(_host_system_config(), "voice_language", "") or "").strip().lower()
+    except Exception:
+        voice_lang = ""
+    return sync_speech_translation(translation, original, final, voice_language=voice_lang)
+
+
+def _sync_dialog_translate(msg: LLMDialogMessage, *, original_text: str, final_text: str) -> None:
+    """Use the same translation rules in TTS and in the next model request."""
+    if msg.translate:
+        msg.translate = _guarded_translation(msg.translate, original_text, final_text)
+
+
+def _contract_rhythm_note(settings: Settings, *, character: str = "", multi: bool = False) -> str:
+    contract = settings.contract
+    if not contract.enabled:
+        return ""
+    parts: list[str] = []
+    if contract.max_dialog_items > 0:
+        parts.append(f"每次至多 {contract.max_dialog_items} 个气泡（正常 1 句即可）")
+    if contract.max_speech_chars > 0:
+        parts.append(f"单句 speech 不超过 {contract.max_speech_chars} 字")
+    if not parts:
+        return ""
+    who = f"（{character}说话篇幅：" if (multi and character) else "（说话篇幅："
+    return who + "，".join(parts) + "）"
+
+
+def _last_user_turn(messages: list[dict[str, Any]]) -> tuple[str, _TurnSignature]:
+    """最后一条真实 user 消息的正文，以及它的回合签名（剥离时间戳与感知轮）。"""
     user_count = 0
     last_text = ""
     for message in messages:
         if str(message.get("role") or "") != "user":
             continue
+        if _is_perception_message(message) or is_compact_summary_message(message):
+            continue
         user_count += 1
-        last_text = _content_text(message.get("content"))
+        last_text = _extract_clean_user_text(message)
     if not last_text.strip():
         return "", _TurnSignature(count=user_count, text="")
     return last_text.strip(), _TurnSignature(count=user_count, text=last_text.strip())
@@ -2388,20 +2722,14 @@ def _prompt_block(
     multi: bool = False,
     first_turn: bool = False,
     address_note: str = "",
+    relations_block: str = "",
+    rhythm_note: str = "",
     state_block: str = "",
     state_only_note: str = "",
     first_turn_note: str = "",
     action_shape_text: str = "",
 ) -> str:
-    """拼这一轮要插进提示词的那一段：先卡片（状态），后记忆（事实），最后称呼（机制）。
-
-    三段分开的原因：卡片只写**她此刻的状态**，记忆写的是**世界上的事实**（他是谁），
-    称呼那一小段写的是**这一轮许不许叫他**——那是机制，不是她这个人。
-    混在一起会让模型把"他叫小黑"当成状态去演绎（原平台 §2.2 的坑：抽象/异质的信息混进卡片会被念出来）。
-
-    台上不止一个人的时候，卡片标题带上她的名字（`【此刻｜七海千秋】`）——不然模型会把
-    "精力 0.71" 安到另一个角色身上。
-    """
+    """拼这一轮要插进提示词的那一段：状态卡 + 记忆/关系 + 称呼 + 单一收敛的行动指引。"""
     parts: list[str] = []
     body = str(card or "").strip()
     if body and multi and character:
@@ -2412,6 +2740,9 @@ def _prompt_block(
         name = str(getattr(known, "name", "") or "").strip()
         if name:
             parts.append(f"【我记得】\n- 他自报的名字：{name}（他自己说的，你只有这一条来路）")
+    rel_text = str(relations_block or "").strip()
+    if rel_text:
+        parts.append(rel_text)
     note = str(address_note or "").strip()
     if note:
         parts.append(f"【称呼】\n{note}")
@@ -2426,6 +2757,9 @@ def _prompt_block(
     state_note = str(state_only_note or _STATE_ONLY_NOTE).strip()
     first_note = str(first_turn_note or _FIRST_TURN_NOTE).strip()
     note_text = state_note if not first_turn else f"{state_note}\n{first_note}"
+    rhythm_text = str(rhythm_note or "").strip()
+    if rhythm_text:
+        note_text = f"{note_text}\n{rhythm_text}"
     shape_text = str(action_shape_text or _ACTION_SHAPE).strip()
     return f"{body}\n\n{note_text}\n{shape_text}" if shape_text else f"{body}\n\n{note_text}"
 
@@ -2452,14 +2786,14 @@ def _inject_few_shot(
     pairs: tuple[tuple[str, str], ...],
     character_name: str = "",
 ) -> None:
-    """以 system 语感参考块方式插入角色示范对（兼容 JSON 契约，幂等防重）。"""
+    """以 system 语感参考块方式插入角色示范对（多角色独立去重，幂等防重）。"""
     if not pairs or not isinstance(messages, list):
         return
-    header = "【原典语感参考（仅对齐句长、语气词与说话节奏，严禁照抄样本字面内容或把样本里的事当成刚才聊过的事）】"
+    speaker = str(character_name or "她").strip() or "她"
+    header = f"【{speaker}·原典语感参考（仅对齐句长、语气词与说话节奏，严禁照抄字面内容）】"
     for msg in messages:
         if str(msg.get("role") or "") == "system" and header in str(msg.get("content") or ""):
             return
-    speaker = str(character_name or "她").strip() or "她"
     lines = [header]
     for u, a in pairs:
         lines.append(f"- 对方：「{u}」 → {speaker}：「{a}」")

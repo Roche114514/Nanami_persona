@@ -127,58 +127,71 @@ export function hasWork(text) {
 
 /**
  * 清一遍。返回 `{ text, tics }`——`tics` 是这次真的改到的规则名（空数组 = 原样）。
- * **纯函数**，不改入参。
+ * **纯函数**，不改入参。支持 `options.skipTics`（按角色跳过的规则名数组）。
  */
-export function cleanTics(input) {
+export function cleanTics(input, options = {}) {
     const original = String(input ?? '');
     if (original.trim() === '' || hasWork(original)) {
         return { text: original, tics: [] };
     }
+    const skipTics = new Set(
+        Array.isArray(options?.skipTics)
+            ? options.skipTics.map((one) => String(one ?? '').trim()).filter(Boolean)
+            : []
+    );
     let text = original;
     const tics = [];
 
-    if (/——|—/u.test(text)) {
+    if (!skipTics.has('dash') && /——|—/u.test(text)) {
         text = text.replace(/——+/gu, '，').replace(/—/gu, '，');
         tics.push('dash');
     }
-    const inter = tameInterjections(text);
-    if (inter !== null) {
-        text = inter;
-        if (/唔/u.test(text) === false && /唔/u.test(original)) {
-            tics.push('wu_to_pause');
+    if (!skipTics.has('wu_to_pause')) {
+        const inter = tameInterjections(text);
+        if (inter !== null) {
+            text = inter;
+            if (/唔/u.test(text) === false && /唔/u.test(original)) {
+                tics.push('wu_to_pause');
+            }
         }
     }
-    const offVoice = dropOffVoiceClauses(text);
-    if (offVoice !== null) {
-        text = offVoice;
-        tics.push('off_voice');
+    if (!skipTics.has('off_voice')) {
+        const offVoice = dropOffVoiceClauses(text);
+        if (offVoice !== null) {
+            text = offVoice;
+            tics.push('off_voice');
+        }
     }
-    const gou = dropGouClause(text);
-    if (gou !== null) {
-        text = gou;
-        tics.push('gou_eval');
+    if (!skipTics.has('gou_eval')) {
+        const gou = dropGouClause(text);
+        if (gou !== null) {
+            text = gou;
+            tics.push('gou_eval');
+        }
     }
-    const zai = dropTailZai(text);
-    if (zai !== null) {
-        text = zai;
-        tics.push('tail_zai');
+    if (!skipTics.has('tail_zai')) {
+        const zai = dropTailZai(text);
+        if (zai !== null) {
+            text = zai;
+            tics.push('tail_zai');
+        }
     }
-    if (/我(?<![在就])这边|我那边/u.test(text)) {
+    if (!skipTics.has('side') && /我(?<![在就])这边|我那边/u.test(text)) {
         text = flattenSide(text);
         tics.push('side');
     }
-    if (/这个我认[了]?[。！？]?/u.test(text)) {
+    if (!skipTics.has('blank_ack') && /这个我认[了]?[。！？]?/u.test(text)) {
         text = text.replace(/[，,]?\s*这个我认[了]?[。！？]?/gu, '');
         tics.push('blank_ack');
     }
-    if (/而是/u.test(text)) {
+    if (!skipTics.has('not_but') && /而是/u.test(text)) {
         const next = flattenNotBut(text);
         if (next !== text) {
             text = next;
             tics.push('not_but');
         }
     }
-    if (/^(?:其实|说实话|老实说|说真的)[，,]?\s*/u.test(text)) {
+    if (!skipTics.has('filler_truth') && /^(?:其实|说实话|老实说|说真的)[，,]?\s*/u.test(text)) {
         text = text.replace(/^(?:其实|说实话|老实说|说真的)[，,]?\s*/u, '');
         tics.push('filler_truth');
     }
@@ -196,11 +209,11 @@ export function cleanTics(input) {
 }
 
 /** 一串气泡逐条清（返回新数组，不改入参） */
-export function cleanBubbles(bubbles) {
+export function cleanBubbles(bubbles, options = {}) {
     const out = [];
     const hit = [];
     for (const one of bubbles ?? []) {
-        const res = cleanTics(one);
+        const res = cleanTics(one, options);
         out.push(res.text);
         if (res.tics.length > 0) {
             hit.push({ before: one, after: res.text, tics: res.tics });

@@ -116,6 +116,7 @@ def compose(
     romance: Mapping[str, Any] | None = None,
     social: Mapping[str, Any] | None = None,
     familiarity_override: bool = False,
+    activity_override: props_module.Activity | None = None,
 ) -> TurnState:
     """把这一轮推一遍：评估 → 状态 → 心理学自然倾向 → 自我呈现闸 → 落到嘴上。
 
@@ -124,18 +125,21 @@ def compose(
     if energy is None:
         return TurnState()
     # ① 评估 + ② 状态 → ③ 内在自然意愿
-    activity = props_module.derive_activity(
-        energy=energy,
-        action=action,
-        appraisal=appraisal,
-        his_text=his_text,
-        agenda=agenda,
-        mood_v=mood_v,
-        need=need,
-        wound=wound,
-        default_activity=default_activity,
-        custom_rules=activity_rules,
-    )
+    if activity_override is not None and not activity_override.empty:
+        activity = activity_override
+    else:
+        activity = props_module.derive_activity(
+            energy=energy,
+            action=action,
+            appraisal=appraisal,
+            his_text=his_text,
+            agenda=agenda,
+            mood_v=mood_v,
+            need=need,
+            wound=wound,
+            default_activity=default_activity,
+            custom_rules=activity_rules,
+        )
     if activity.empty:
         return TurnState()
     # ④ 自我呈现闸（关系档位 + L3/L1 披露与内省/表达调节）

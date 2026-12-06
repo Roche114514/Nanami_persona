@@ -52,7 +52,7 @@ _CALIBRATION_GUIDE = """参数校准原则（务必忠于角色设定本身，�
      * 若属「清醒疯狂 / 暗中算计」而非大喊大叫，保持 effortfulControl ≥ 0.72、arousalBaseline ≤ 0.50
 5. L3 能力域与 L4 敏感点：
    - custom_domains：提炼 1–3 个该角色独有的专长/擅长领域（patterns 用 `|` 分隔 3–6 个中文触发关键词）。
-   - custom_wounds：提炼 1–3 个最容易刺痛或激怒该角色的雷区/敏感点（patterns 用 `|` 分隔 3–6 个关键词）。
+   - custom_wounds：提炼 1–3 个最容易刺痛或激怒该角色的雷区/敏感点（patterns 必须用带贬损/冒犯/痛点语境的触发词，如 `只是兵器|不过是怪物|没用|废物|笨蛋|区区`，**严禁**把角色自己的正向核心身份或常用自称如 `公主|真祖|玩家|学生` 作为裸触发词）。
 6. 说话节奏与判官：
    - contract.max_dialog_items（整数 1–8）、contract.max_speech_chars（整数 15–160）、memory.address_gap_turns（整数 0–30）。
    - judge.system_prompt：写 1–2 句具体判定准则，告诉语义判官“怎样像 AI 客服腔，怎样才是这个角色本人的自然口吻”。"""
@@ -231,11 +231,45 @@ def _clamp_int(val: Any, lo: int, hi: int, default: int) -> int:
         return default
 
 
+_SAFE_WOUND_IDENTITY_TERMS = frozenset({
+    "公主", "真祖", "吸血鬼", "少女", "少年", "女孩", "男孩", "人类", "学生", "同学",
+    "玩家", "游戏玩家", "班长", "学姐", "学长", "前辈", "魔法师", "魔术师", "代行者",
+    "骑士", "勇者", "魔王", "偶像", "大小姐", "侦探", "医生", "老师", "朋友", "同伴",
+})
+
+
+def sanitize_wound_patterns(
+    raw_patterns: str,
+    *,
+    character_name: str = "",
+) -> str:
+    """剔除敏感点正则中容易误伤的裸角色名或正向身份词（保留真正带冒犯/痛点意味的词）。"""
+    parts = [p.strip() for p in str(raw_patterns or "").split("|") if p.strip()]
+    if not parts:
+        return ""
+    cname = str(character_name or "").strip()
+    name_parts = {p.strip() for p in re.split(r"[·・\s()（）]+", cname) if len(p.strip()) >= 2}
+    kept: list[str] = []
+    seen: set[str] = set()
+    for token in parts:
+        norm = token.strip()
+        if not norm or norm in seen:
+            continue
+        if norm in _SAFE_WOUND_IDENTITY_TERMS:
+            continue
+        if cname and (norm == cname or norm in name_parts):
+            continue
+        seen.add(norm)
+        kept.append(norm)
+    return "|".join(kept)
+
+
 def _sanitize_payload(
     raw: Mapping[str, Any],
     *,
     baseline_traits: Mapping[str, Any],
     baseline_social: Mapping[str, Any] | None = None,
+    character_name: str = "",
 ) -> dict[str, Any]:
     raw_traits = raw.get("traits") if isinstance(raw.get("traits"), Mapping) else {}
     flat_traits = mind_params._flatten(dict(raw_traits)) if raw_traits else {}
@@ -279,6 +313,14 @@ def _sanitize_payload(
         default_title="敏感点",
         extra_defaults={"weight": 0.75},
     )
+    cleaned_wounds: list[dict[str, Any]] = []
+    for item in custom_wounds:
+        sanitized = sanitize_wound_patterns(str(item.get("patterns") or ""), character_name=character_name)
+        if sanitized:
+            row = dict(item)
+            row["patterns"] = sanitized
+            cleaned_wounds.append(row)
+    custom_wounds = cleaned_wounds
 
     raw_prof = raw.get("profile") if isinstance(raw.get("profile"), Mapping) else {}
     clean_profile: dict[str, Any] = {}
@@ -351,7 +393,12 @@ def autofill_from_soul(
     seed_path = profile.resolve_path(profile.traits_file, plugin_root=registry.plugin_root)
     baseline = mind_params.effective(state_root, seed_path=seed_path)
     baseline_social = social_params.effective(state_root, seed_path=seed_path)
-    parsed = _sanitize_payload(raw_answer, baseline_traits=baseline, baseline_social=baseline_social)
+    parsed = _sanitize_payload(
+        raw_answer,
+        baseline_traits=baseline,
+        baseline_social=baseline_social,
+        character_name=pointer.character_name or profile.character_name or "",
+    )
 
     if apply:
         mind_params.save(state_root, parsed["traits"])

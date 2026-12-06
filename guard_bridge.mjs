@@ -45,6 +45,9 @@ catch {
 
 const texts = Array.isArray(payload.texts) ? payload.texts.map((one) => String(one ?? '')) : [];
 const skip = new Set((Array.isArray(payload.skip) ? payload.skip : []).map((one) => String(one ?? '')));
+const skipTics = Array.isArray(payload.skip_tics)
+    ? payload.skip_tics.map((one) => String(one ?? '').trim()).filter(Boolean)
+    : [];
 
 let cleanTics = null;
 try {
@@ -71,7 +74,7 @@ for (let index = 0; index < texts.length; index += 1) {
     }
     let result;
     try {
-        result = cleanTics(source);
+        result = cleanTics(source, { skipTics });
     }
     catch (err) {
         out.push(source);

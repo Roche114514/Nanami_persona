@@ -36,6 +36,7 @@ POINTERS_FILE = "pointers.yaml"
 PROFILE_FILE = "profile.yaml"
 DEFAULT_PRIMARY_ID = "nanami_chiaki"
 TEMPLATE_DIR_NAME = "_template"
+DEFAULT_NON_NANAMI_SKIP_TICS: tuple[str, ...] = ("dash", "wu_to_pause", "gou_eval")
 
 
 def _clean_id(raw: str, fallback: str = "custom") -> str:
@@ -272,7 +273,7 @@ class CharacterProfile:
         overrides = copy.deepcopy(_as_dict(raw.get("overrides")))
         for section_name, known_keys in (
             ("mind", ("enabled", "card_position", "marker", "percept", "writeback", "card_timeout", "her_timeout", "guard_timeout", "percept_timeout")),
-            ("guard", ("enabled", "mode", "max_chars")),
+            ("guard", ("enabled", "mode", "max_chars", "skip_tics")),
             ("contract", ("enabled", "relax_array_min", "max_dialog_items", "max_speech_chars")),
             ("memory", ("learn_user_name", "inject", "remember_rejections", "address_suffix", "address_honorific", "address_gap_turns")),
             ("props", ("enabled", "mode", "timeout")),
@@ -363,6 +364,13 @@ def apply_profile_overrides(settings: Any, profile: CharacterProfile, pointer: P
     ov = profile.overrides or {}
     mind_ov = _as_dict(ov.get("mind"))
     guard_ov = _as_dict(ov.get("guard"))
+    if (
+        profile.id != DEFAULT_PRIMARY_ID
+        and "skip_tics" not in guard_ov
+        and not getattr(settings.guard, "skip_tics", ())
+    ):
+        arch = str(getattr(profile, "corpus_archetype", "") or "").strip().lower()
+        guard_ov["skip_tics"] = ["gou_eval"] if arch == "kuudere_sleepy" else list(DEFAULT_NON_NANAMI_SKIP_TICS)
     contract_ov = _as_dict(ov.get("contract"))
     memory_ov = _as_dict(ov.get("memory"))
     props_ov = _as_dict(ov.get("props"))
